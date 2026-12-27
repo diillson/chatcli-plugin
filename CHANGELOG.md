@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/diillson/chatcli-plugin/compare/v0.3.0...v0.3.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **release:** accept the changelog heading the release tool writes ([e47d64f](https://github.com/diillson/chatcli-plugin/commit/e47d64f033184d2c5d504bc45406e29f6bf49b0b))
+
 ## [0.3.0](https://github.com/diillson/chatcli-plugin/compare/v0.2.0...v0.3.0) (2026-12-27)
 
 

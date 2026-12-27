@@ -49,6 +49,10 @@ async function prompt(id, params) {
   if (text.includes('crash')) {
     process.exit(3);
   }
+  if (text.includes('noprovider')) {
+    chunk(sessionId, 'error: no LLM provider is configured in this ChatCLI instance, so chat/agent/coder tools are unavailable.');
+    return done('refusal');
+  }
   if (text.includes('slow')) {
     chunk(sessionId, 'working');
     await new Promise((resolve) => cancels.set(sessionId, resolve));

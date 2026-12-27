@@ -92,6 +92,8 @@ export interface FindOptions {
   home?: string;
   platform?: NodeJS.Platform;
   exists?: (path: string) => boolean;
+  /** Look only where the shell would: the PATH, without the usual install locations. */
+  pathOnly?: boolean;
 }
 
 /**
@@ -121,10 +123,16 @@ export function findBinary(binary: string, options: FindOptions): string | null 
   const pathKey = windows ? Object.keys(options.env).find((k) => k.toUpperCase() === 'PATH') : 'PATH';
   const dirs = ((pathKey && options.env[pathKey]) || '').split(path.delimiter).filter((d) => d !== '');
   // Where the installers put it, for a PATH that predates the install.
-  if (windows) {
+  if (options.pathOnly) {
+    // Nothing more: the answer is what typing the name at a prompt would find.
+  } else if (windows) {
     dirs.push(path.join(home, 'go', 'bin'));
   } else {
     dirs.push('/opt/homebrew/bin', '/usr/local/bin', path.join(home, 'go', 'bin'), path.join(home, '.local', 'bin'), path.join(home, 'bin'));
+  }
+  if (!options.pathOnly) {
+    // Where the panel's setup installs it; a copy the user installed wins.
+    dirs.push(path.join(home, '.chatcli', 'bin'));
   }
   for (const dir of dirs) {
     for (const name of names) {

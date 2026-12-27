@@ -23,6 +23,8 @@ export interface PluginConfig {
   blockActions: boolean;
   /** Most lines of a command's output sent as context. */
   maxContextLines: number;
+  /** Update ChatCLI when a newer release exists; false only tells about it. */
+  autoUpdate: boolean;
 }
 
 export const defaultConfig: PluginConfig = {
@@ -34,7 +36,8 @@ export const defaultConfig: PluginConfig = {
   defaultMode: 'coder',
   locale: 'auto',
   blockActions: true,
-  maxContextLines: 300
+  maxContextLines: 300,
+  autoUpdate: true
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -77,6 +80,9 @@ export function resolveConfig(raw: unknown): PluginConfig {
   }
   if (typeof raw.blockActions === 'boolean') {
     cfg.blockActions = raw.blockActions;
+  }
+  if (typeof raw.autoUpdate === 'boolean') {
+    cfg.autoUpdate = raw.autoUpdate;
   }
   if (typeof raw.maxContextLines === 'number' && Number.isFinite(raw.maxContextLines)) {
     cfg.maxContextLines = clamp(Math.round(raw.maxContextLines), 20, 5000);

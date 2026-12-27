@@ -32,7 +32,9 @@ export function agentWrapper(dir, script, extraEnv = {}) {
   const exports = Object.entries(extraEnv)
     .map(([k, v]) => `export ${k}=${JSON.stringify(v)}\n`)
     .join('');
-  writeFileSync(file, `#!/bin/sh\n${exports}exec "${process.execPath}" "${script}"\n`);
+  // Asked which providers it has (`-p /provider`), it answers like ChatCLI.
+  const providers = `if [ "$1" = "-p" ]; then printf 'Active provider: CLAUDEAI. Available:\\n-> CLAUDEAI\\n   OPENAI\\n'; exit 0; fi\n`;
+  writeFileSync(file, `#!/bin/sh\n${exports}${providers}exec "${process.execPath}" "${script}"\n`);
   chmodSync(file, 0o755);
   return file;
 }

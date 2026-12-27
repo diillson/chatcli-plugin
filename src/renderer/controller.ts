@@ -7,7 +7,21 @@ import type {PluginConfig} from '../shared/config.ts';
 import {t} from '../shared/i18n.ts';
 import type {MessageKey} from '../shared/i18n.ts';
 import {CH_TO_MAIN, CH_TO_RENDERER, rpcOff} from '../shared/protocol.ts';
-import type {RpcListener, AgentStatus, RpcErrorShape, RpcLike, ToMain, ToRenderer} from '../shared/protocol.ts';
+import type {
+  RpcListener,
+  AgentStatus,
+  ProviderStatus,
+  RpcErrorShape,
+  RpcLike,
+  SetupInfo,
+  SetupOp,
+  ToMain,
+  ToRenderer,
+  UpdateInfo,
+  UpdateResult
+} from '../shared/protocol.ts';
+import {findProvider} from '../shared/providers.ts';
+import {isNewer} from '../shared/release.ts';
 
 import {addItem, applyModes, applyUpdate, emptyConversation, extractCommand} from './conversation.ts';
 import type {Conversation} from './conversation.ts';
@@ -57,6 +71,44 @@ export interface Toast {
   tone: 'progress' | 'error';
 }
 
+/** The panel's setup: installing ChatCLI and choosing a provider. */
+export interface SetupState {
+  /** The provider card is showing. */
+  providersOpen: boolean;
+  info: SetupInfo | null;
+  install: 'idle' | 'running' | 'failed';
+  percent: number;
+  /** Reason code of the step that failed last, '' when none did. */
+  error: string;
+  errorDetail: string;
+  /** Null until ChatCLI answered which providers it can use. */
+  providers: ProviderStatus | null;
+  saving: boolean;
+}
+
+export interface UpdateState {
+  state: 'none' | 'available' | 'updating';
+  latest: string;
+  /** What the updater printed when it could not update by itself. */
+  detail: string;
+}
+
+const noSetup: SetupState = {
+  providersOpen: false,
+  info: null,
+  install: 'idle',
+  percent: 0,
+  error: '',
+  errorDetail: '',
+  providers: null,
+  saving: false
+};
+
+const noUpdate: UpdateState = {state: 'none', latest: '', detail: ''};
+
+/** What ChatCLI answers a prompt with when no provider is configured. */
+const noProviderReply = 'no LLM provider is configured';
+
 export interface State {
   open: boolean;
   width: number;
@@ -70,6 +122,8 @@ export interface State {
   askOpen: boolean;
   /** Bumped to ask the panel to focus its input. */
   focusToken: number;
+  setup: SetupState;
+  update: UpdateState;
 }
 
 interface Pending {
@@ -78,6 +132,20 @@ interface Pending {
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** The message for a failed setup step. */
+export function setupErrorText(reason: string, detail: string): string {
+  const keys: Record<string, MessageKey> = {
+    download: 'setup.err.download',
+    checksum: 'setup.err.checksum',
+    unsupported: 'setup.err.unsupported',
+    write: 'setup.err.write',
+    fields: 'setup.err.fields',
+    status: 'setup.err.status',
+    'not-found': 'setup.err.notFound'
+  };
+  return t(keys[reason] ?? 'setup.err.failed', detail);
+}
 
 function errorMessage(err: unknown): string {
   if (isRecord(err) && typeof err.message === 'string') {
@@ -126,11 +194,20 @@ export class Controller {
     attachments: [],
     toast: null,
     askOpen: false,
-    focusToken: 0
+    focusToken: 0,
+    setup: noSetup,
+    update: noUpdate
   };
 
   private nextRequest = 1;
   private readonly pending = new Map<number, Pending>();
+  /** Setup steps run in the main process and outlive an agent restart. */
+  private readonly setupPending = new Map<number, Pending>();
+  /** Counts agent starts, so that each one is looked over once. */
+  private readyCount = 0;
+  private checkedReady = 0;
+  /** The release an automatic update was already tried for. */
+  private autoTried = '';
   private readyWaiters: Array<{resolve: () => void; reject: (e: RpcErrorShape) => void}> = [];
   private sessionId: string | null = null;
   private sessionPromise: Promise<string> | null = null;
@@ -208,9 +285,10 @@ export class Controller {
         this.onStatus(message.status);
         break;
       case 'response': {
-        const waiter = this.pending.get(message.id);
+        const waiter = this.pending.get(message.id) ?? this.setupPending.get(message.id);
         if (waiter) {
           this.pending.delete(message.id);
+          this.setupPending.delete(message.id);
           if (message.error) {
             waiter.reject(message.error);
           } else {
@@ -221,6 +299,9 @@ export class Controller {
       }
       case 'update':
         this.onUpdate(message.params);
+        break;
+      case 'setup-progress':
+        this.patchSetup({percent: message.percent});
         break;
       case 'permission':
         this.onPermission(message.key, message.params);
@@ -233,6 +314,7 @@ export class Controller {
     if (status.state === 'ready') {
       const waiters = this.readyWaiters;
       this.readyWaiters = [];
+      this.readyCount++;
       this.patch({status});
       waiters.forEach((w) => w.resolve());
       this.prepare();
@@ -248,6 +330,9 @@ export class Controller {
       conversation = addItem(conversation, {kind: 'notice', tone: 'error', text: statusText(status)});
     }
     this.teardown(status, {conversation});
+    if (this.needsSetup()) {
+      void this.loadSetupInfo();
+    }
   }
 
   /**
@@ -442,6 +527,161 @@ export class Controller {
   private prepare(): void {
     if (this.state.open && this.state.status.state === 'ready') {
       this.ensureSession().catch(() => {});
+      if (this.checkedReady !== this.readyCount) {
+        this.checkedReady = this.readyCount;
+        void this.lookOver();
+      }
+    }
+  }
+
+  // ---- setup: install, providers, updates ----------------------------------
+
+  private setupRequest<T>(request: SetupOp): Promise<T> {
+    const id = this.nextRequest++;
+    return new Promise<T>((resolve, reject) => {
+      this.setupPending.set(id, {resolve: resolve as (value: unknown) => void, reject});
+      this.post({t: 'setup', id, request});
+    });
+  }
+
+  private patchSetup(partial: Partial<SetupState>): void {
+    this.patch({setup: {...this.state.setup, ...partial}});
+  }
+
+  private setupFailed(err: unknown, extra: Partial<SetupState> = {}): void {
+    const reason = isRecord(err) && typeof err.reason === 'string' ? err.reason : 'failed';
+    this.patchSetup({...extra, error: reason, errorDetail: errorMessage(err)});
+  }
+
+  private async loadSetupInfo(): Promise<void> {
+    if (this.state.setup.info) {
+      return;
+    }
+    try {
+      this.patchSetup({info: await this.setupRequest<SetupInfo>({op: 'info'})});
+    } catch {
+      // The card works without it: it only loses the paths it would show.
+    }
+  }
+
+  /** What a freshly started agent is checked for: a usable provider, a newer release. */
+  private async lookOver(): Promise<void> {
+    const providers = await this.refreshProviders();
+    if (providers && providers.available.length === 0) {
+      this.openProviders(false);
+    }
+    await this.checkUpdate(false);
+  }
+
+  /** Downloads and installs ChatCLI, then connects to it. */
+  async installChatcli(): Promise<void> {
+    if (this.state.setup.install === 'running') {
+      return;
+    }
+    this.patchSetup({install: 'running', percent: 0, error: '', errorDetail: ''});
+    try {
+      await this.setupRequest<{path: string}>({op: 'install'});
+      this.patchSetup({install: 'idle', percent: 100, info: null});
+      this.recheck();
+    } catch (err) {
+      this.setupFailed(err, {install: 'failed'});
+    }
+  }
+
+  async refreshProviders(): Promise<ProviderStatus | null> {
+    try {
+      const providers = await this.setupRequest<ProviderStatus>({op: 'providers'});
+      this.patchSetup({providers});
+      return providers;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Shows the provider card. */
+  openProviders(refresh = true): void {
+    this.patchSetup({providersOpen: true, error: '', errorDetail: ''});
+    if (!this.state.open) {
+      this.open();
+    }
+    void this.loadSetupInfo();
+    if (refresh) {
+      void this.refreshProviders();
+    }
+  }
+
+  closeProviders(): void {
+    this.patchSetup({providersOpen: false, error: '', errorDetail: ''});
+  }
+
+  /** Stores the chosen provider where ChatCLI reads it and restarts the agent on it. */
+  async saveProvider(provider: string, values: Record<string, string>, login: boolean): Promise<void> {
+    if (this.state.setup.saving) {
+      return;
+    }
+    this.patchSetup({saving: true, error: '', errorDetail: ''});
+    try {
+      const {file} = await this.setupRequest<{file: string}>({op: 'save', provider, values, login});
+      this.patchSetup({saving: false, providersOpen: false, providers: null});
+      this.newChat();
+      this.notice(t('providers.saved', findProvider(provider)?.label ?? provider, file), 'info');
+    } catch (err) {
+      this.setupFailed(err, {saving: false});
+    }
+  }
+
+  /** Asks whether a newer ChatCLI exists; updates it when the setting allows. */
+  async checkUpdate(force: boolean): Promise<void> {
+    const current = this.state.status.agentVersion ?? '';
+    if (current === '' || this.state.update.state === 'updating') {
+      return;
+    }
+    let info: UpdateInfo;
+    try {
+      info = await this.setupRequest<UpdateInfo>({op: 'check-update', current, force});
+    } catch {
+      return;
+    }
+    if (!info.newer) {
+      if (this.state.update.state !== 'none') {
+        this.patch({update: noUpdate});
+      }
+      return;
+    }
+    if (this.config.autoUpdate && this.autoTried !== info.latest) {
+      this.autoTried = info.latest;
+      await this.updateChatcli(info.latest);
+    } else if (this.state.update.latest !== info.latest) {
+      this.patch({update: {state: 'available', latest: info.latest, detail: ''}});
+    }
+  }
+
+  /** Runs ChatCLI's updater and moves the panel to the new version. */
+  async updateChatcli(latest: string = this.state.update.latest): Promise<void> {
+    if (this.state.update.state === 'updating' || latest === '') {
+      return;
+    }
+    this.patch({update: {state: 'updating', latest, detail: ''}});
+    let result: UpdateResult;
+    try {
+      result = await this.setupRequest<UpdateResult>({op: 'update'});
+    } catch (err) {
+      this.patch({update: {state: 'available', latest, detail: errorMessage(err)}});
+      return;
+    }
+    if (result.version === '' || isNewer(latest, result.version)) {
+      // The updater could not do it alone (a manual channel, no rights).
+      this.patch({update: {state: 'available', latest, detail: result.output}});
+      return;
+    }
+    this.patch({update: noUpdate});
+    // A conversation under way keeps its agent; the next one starts on the new version.
+    const idle = !this.state.busy && this.state.conversation.items.every((i) => i.kind === 'notice');
+    if (idle) {
+      this.newChat();
+      this.notice(t('update.done', result.version), 'info');
+    } else {
+      this.notice(t('update.doneLater', result.version), 'info');
     }
   }
 
@@ -556,6 +796,12 @@ export class Controller {
       const result = await this.request('session/prompt', {sessionId, prompt});
       if (isRecord(result) && result.stopReason === 'cancelled') {
         this.notice(t('panel.cancelled'), 'info');
+      }
+      if (isRecord(result) && result.stopReason === 'refusal') {
+        const last = [...this.state.conversation.items].reverse().find((i) => i.kind === 'agent');
+        if (last && last.kind === 'agent' && last.text.includes(noProviderReply)) {
+          this.openProviders();
+        }
       }
     } catch (err) {
       // A dead agent already reported itself through the status notice.

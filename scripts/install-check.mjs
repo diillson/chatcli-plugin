@@ -17,7 +17,7 @@ const spec =
   process.argv[2] ?? 'chatcli-plugin#https://github.com/diillson/chatcli-plugin/releases/latest/download/chatcli-plugin.tgz';
 const work = join(root, '.e2e');
 const binary = agentWrapper(join(root, '.e2e-side', 'bin'), join(root, 'test', 'fixtures', 'fake-agent.mjs'));
-const config = {shell: '/bin/zsh', chatcli: {binary, locale: 'en'}};
+const config = {shell: '/bin/zsh', chatcli: {binary, locale: 'en', autoUpdate: false}};
 // A home of its own: the install must not depend on this machine's npm or
 // yarn settings (a private registry mirror, for one).
 const home = join(root, '.e2e-side', 'install-home');

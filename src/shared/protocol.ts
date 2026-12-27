@@ -19,7 +19,8 @@ export const COMMANDS = {
   fixLast: 'chatcli:fix-last',
   attachLast: 'chatcli:attach-last',
   copyLastOutput: 'chatcli:copy-last-output',
-  newChat: 'chatcli:new-chat'
+  newChat: 'chatcli:new-chat',
+  providers: 'chatcli:providers'
 } as const;
 
 export type ShellKind = 'zsh' | 'bash';
@@ -44,6 +45,45 @@ export interface AgentStatus {
 export interface RpcErrorShape {
   code: number;
   message: string;
+  /** Machine-readable cause of a failed setup step. */
+  reason?: string;
+}
+
+/** What the panel's setup asks the main process to do on the machine. */
+export type SetupOp =
+  | {op: 'info'}
+  | {op: 'install'}
+  | {op: 'providers'}
+  | {op: 'save'; provider: string; values: Record<string, string>; login: boolean}
+  | {op: 'check-update'; current: string; force?: boolean}
+  | {op: 'update'};
+
+export interface SetupInfo {
+  /** A release binary exists for this machine. */
+  canInstall: boolean;
+  installPath: string;
+  dotenvPath: string;
+  /** How to call ChatCLI from the terminal: its name, or its path when it is not on the PATH. */
+  command: string;
+}
+
+export interface ProviderStatus {
+  active: string;
+  available: string[];
+}
+
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  newer: boolean;
+}
+
+export interface UpdateResult {
+  /** The version ChatCLI reports after its updater ran. */
+  version: string;
+  /** Last lines the updater printed. */
+  output: string;
+  ok: boolean;
 }
 
 export type ToMain =
@@ -52,6 +92,7 @@ export type ToMain =
   | {t: 'stop'}
   | {t: 'request'; id: number; method: string; params: unknown}
   | {t: 'notify'; method: string; params: unknown}
+  | {t: 'setup'; id: number; request: SetupOp}
   | {t: 'permission-reply'; key: string; outcome: PermissionOutcome};
 
 export type ToRenderer =
@@ -60,6 +101,7 @@ export type ToRenderer =
   | {t: 'status'; status: AgentStatus}
   | {t: 'response'; id: number; result?: unknown; error?: RpcErrorShape}
   | {t: 'update'; params: unknown}
+  | {t: 'setup-progress'; percent: number}
   | {t: 'permission'; key: string; params: unknown};
 
 export type PermissionOutcome = {outcome: 'cancelled'} | {outcome: 'selected'; optionId: string};

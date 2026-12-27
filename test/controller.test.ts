@@ -6,6 +6,7 @@ import {afterEach, test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 
 import {AgentBridge} from '../src/main/agent-bridge.ts';
+import {SetupError, SetupService} from '../src/main/setup.ts';
 import {defaultConfig} from '../src/shared/config.ts';
 import type {PluginConfig} from '../src/shared/config.ts';
 import {setLocale} from '../src/shared/i18n.ts';
@@ -25,8 +26,59 @@ afterEach(() => {
   }
 });
 
-function setup(config: Partial<PluginConfig> = {}) {
+/** The machine the setup acts on, scripted: no network, no ChatCLI, no files. */
+class FakeSetup extends SetupService {
+  available = ['OPENAI'];
+  release = '9.9.9';
+  installed = false;
+  installError: SetupError | null = null;
+  updatedTo = '';
+  saved: Array<{id: string; values: Record<string, string>; login: boolean}> = [];
+  calls: string[] = [];
+  override canInstall() {
+    return true;
+  }
+  override installPath() {
+    return '/home/u/.chatcli/bin/chatcli';
+  }
+  override dotenvPath() {
+    return '/home/u/.chatcli/.env';
+  }
+  override async install(onProgress: (percent: number) => void) {
+    this.calls.push('install');
+    onProgress(40);
+    if (this.installError) {
+      throw this.installError;
+    }
+    this.installed = true;
+    return this.installPath();
+  }
+  override saveProvider(id: string, values: Record<string, string>, login: boolean) {
+    this.calls.push('save');
+    if (id === 'XAI' && !values.XAI_API_KEY) {
+      throw new SetupError('fields', 'XAI_API_KEY');
+    }
+    this.saved.push({id, values, login});
+    this.available = [id];
+    return this.dotenvPath();
+  }
+  override async providers() {
+    this.calls.push('providers');
+    return {active: this.available[0] ?? '', available: this.available};
+  }
+  override async checkUpdate(current: string) {
+    this.calls.push('check-update');
+    return {current, latest: this.release, newer: this.release !== current};
+  }
+  override async update() {
+    this.calls.push('update');
+    return {ok: this.updatedTo !== '', version: this.updatedTo || '9.9.9', output: 'Run: brew upgrade chatcli'};
+  }
+}
+
+function setup(config: Partial<PluginConfig> = {}, missing = false) {
   const cfg = {...defaultConfig, binary: process.execPath, ...config};
+  const machine = new FakeSetup();
   const listeners = new Set<(data: never) => void>();
   const toMain: ToMain[] = [];
   const pasted: Array<[string, string]> = [];
@@ -35,6 +87,7 @@ function setup(config: Partial<PluginConfig> = {}) {
     getConfig: () => cfg,
     version: 'test',
     environment: async () => ({PATH: process.env.PATH ?? ''}),
+    setup: machine,
     spawn: (command, _args, options) => spawn(command, [fakeAgent], options)
   });
   bridges.push(bridge);
@@ -70,7 +123,18 @@ function setup(config: Partial<PluginConfig> = {}) {
     return controller.getState();
   };
   const deliver = (message: ToRenderer) => listeners.forEach((l) => l(message as never));
-  return {controller, bridge, toMain, pasted, until, deliver, cfg};
+  // A machine without ChatCLI until the setup installs it.
+  if (missing) {
+    const found = cfg.binary;
+    cfg.binary = '/nonexistent/chatcli';
+    const install = machine.install.bind(machine);
+    machine.install = async (onProgress) => {
+      const path = await install(onProgress);
+      cfg.binary = found;
+      return path;
+    };
+  }
+  return {controller, bridge, toMain, pasted, until, deliver, cfg, machine};
 }
 
 const kinds = (s: State) => s.conversation.items.map((i) => i.kind);
@@ -289,4 +353,115 @@ test('panel width and open state persist', () => {
   const third = new Controller();
   third.connect(rpc, host, storage);
   assert.equal(third.getState().open, false);
+});
+
+test('setup: a machine without ChatCLI installs it from the panel and connects', async () => {
+  const {controller, machine, until} = setup({}, true);
+  controller.open();
+  let state = await until((s) => s.status.code === 'not-found' && s.setup.info !== null, 'the setup guide');
+  assert.equal(controller.needsSetup(), true);
+  assert.deepEqual(state.setup.info, {
+    canInstall: true,
+    installPath: '/home/u/.chatcli/bin/chatcli',
+    dotenvPath: '/home/u/.chatcli/.env',
+    command: '/nonexistent/chatcli'
+  });
+  // No incident is reported for a ChatCLI that was never there.
+  assert.deepEqual(kinds(state), []);
+
+  machine.installError = new SetupError('checksum', 'chatcli-darwin-arm64');
+  await controller.installChatcli();
+  state = controller.getState();
+  assert.equal(state.setup.install, 'failed');
+  assert.equal(state.setup.error, 'checksum');
+  assert.equal(controller.needsSetup(), true);
+
+  machine.installError = null;
+  await controller.installChatcli();
+  state = await until((s) => s.status.state === 'ready', 'the agent');
+  assert.equal(state.setup.install, 'idle');
+  assert.equal(state.setup.error, '');
+  assert.equal(machine.installed, true);
+});
+
+test('setup: with no usable provider the panel asks for one, stores it and restarts the agent', async () => {
+  const {controller, machine, until, toMain} = setup();
+  machine.available = [];
+  controller.open();
+  let state = await until((s) => s.setup.providersOpen, 'the provider card');
+  assert.deepEqual(state.setup.providers, {active: '', available: []});
+
+  await controller.saveProvider('XAI', {}, false);
+  state = controller.getState();
+  assert.equal(state.setup.error, 'fields');
+  assert.equal(state.setup.errorDetail, 'XAI_API_KEY');
+  assert.equal(state.setup.providersOpen, true);
+
+  const starts = toMain.filter((m) => m.t === 'start').length;
+  await controller.saveProvider('CLAUDEAI', {}, true);
+  assert.deepEqual(machine.saved, [{id: 'CLAUDEAI', values: {}, login: true}]);
+  state = await until((s) => s.status.state === 'ready' && s.setup.providers?.active === 'CLAUDEAI', 'the agent on the new provider');
+  assert.equal(state.setup.providersOpen, false);
+  assert.equal(toMain.filter((m) => m.t === 'start').length, starts + 1);
+  assert.equal(toMain.filter((m) => m.t === 'start').pop()?.restart, true);
+  const notice = state.conversation.items.find((i) => i.kind === 'notice');
+  assert.equal(notice?.kind === 'notice' ? notice.text : '', 'Anthropic (Claude) is now the provider. Stored in /home/u/.chatcli/.env.');
+});
+
+test('setup: an answer that says no provider is configured opens the provider card', async () => {
+  const {controller, until} = setup();
+  await controller.send('noprovider');
+  const state = await until((s) => !s.busy && s.setup.providersOpen, 'the provider card');
+  assert.match(lastAgent(state), /no LLM provider is configured/);
+  controller.closeProviders();
+  assert.equal(controller.getState().setup.providersOpen, false);
+});
+
+test('update: a newer ChatCLI is installed by its own updater, once, and the idle panel moves to it', async () => {
+  const {controller, machine, until} = setup();
+  machine.release = '10.0.0';
+  machine.updatedTo = '10.0.0';
+  controller.open();
+  const state = await until((s) => s.conversation.items.some((i) => i.kind === 'notice'), 'the update notice');
+  const notice = state.conversation.items.find((i) => i.kind === 'notice');
+  assert.equal(notice?.kind === 'notice' ? notice.text : '', 'ChatCLI was updated to 10.0.0.');
+  await until((s) => s.status.state === 'ready' && s.update.state === 'available', 'the restarted agent');
+  // The scripted agent still reports 9.9.9: the same release is not tried twice.
+  assert.equal(machine.calls.filter((c) => c === 'update').length, 1);
+});
+
+test('update: when the updater cannot do it alone, or the setting is off, the panel offers it', async () => {
+  const manual = setup();
+  manual.machine.release = '10.0.0';
+  manual.controller.open();
+  let state = await manual.until((s) => s.update.state === 'available', 'the update card');
+  assert.deepEqual(state.update, {state: 'available', latest: '10.0.0', detail: 'Run: brew upgrade chatcli'});
+  assert.deepEqual(kinds(state), []);
+
+  const off = setup({autoUpdate: false});
+  off.machine.release = '10.0.0';
+  off.controller.open();
+  state = await off.until((s) => s.update.state === 'available', 'the update card');
+  assert.equal(state.update.detail, '');
+  assert.equal(off.machine.calls.includes('update'), false);
+  off.machine.updatedTo = '10.0.0';
+  await off.controller.updateChatcli();
+  assert.equal(off.machine.calls.filter((c) => c === 'update').length, 1);
+  // The idle panel restarts its agent on the new version.
+  await off.until((s) => s.status.state === 'ready' && s.conversation.items.some((i) => i.kind === 'notice'), 'the restarted agent');
+});
+
+test('update: a conversation under way keeps its agent', async () => {
+  const {controller, machine, until} = setup({autoUpdate: false});
+  await controller.send('hello');
+  await until((s) => !s.busy, 'idle');
+  machine.release = '10.0.0';
+  machine.updatedTo = '10.0.0';
+  await controller.checkUpdate(true);
+  await controller.updateChatcli();
+  const state = controller.getState();
+  assert.equal(state.status.state, 'ready');
+  assert.deepEqual(kinds(state), ['user', 'agent', 'notice']);
+  const notice = state.conversation.items[2];
+  assert.match(notice.kind === 'notice' ? notice.text : '', /^ChatCLI was updated to 10\.0\.0\. This conversation stays/);
 });

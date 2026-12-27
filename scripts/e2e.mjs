@@ -95,7 +95,7 @@ async function run() {
     port: Number(process.env.E2E_PORT) || undefined,
     // E2E_BUILTIN=1 with TERMINAL_APP set to Chatty: the plugin Chatty ships with.
     builtin: process.env.E2E_BUILTIN === '1',
-    config: {shell, chatcli: {binary: process.env.E2E_BINARY ?? fakeBinary, locale: 'en', panelWidth: 400}}
+    config: {shell, chatcli: {binary: process.env.E2E_BINARY ?? fakeBinary, locale: 'en', panelWidth: 400, autoUpdate: false}}
   });
   ({send, evaluate, until, typeInTerminal, count, text, click, chipButton, idle} = hyper);
 
@@ -231,6 +231,17 @@ async function run() {
         throw new Error('no cancellation notice');
       }
     });
+    await step('the provider card offers the fifteen providers and closes without writing', async () => {
+      await click('.chatcli-gear');
+      await until(`document.querySelectorAll('.chatcli-setup select option').length === 15`, 'the provider list');
+      await until(`document.querySelector('.chatcli-setup select option').textContent.includes('ready')`, 'the provider ChatCLI reported as usable');
+      if (!(await text('.chatcli-setup')).includes('/auth login anthropic')) {
+        throw new Error('the sign-in steps are missing');
+      }
+      await shot('providers');
+      await click('.chatcli-cancel');
+      await until(`!document.querySelector('.chatcli-setup')`, 'the card to close');
+    });
   } else {
     await step('the panel opens and the real agent answers the handshake', async () => {
       await click('.chatcli-fab');
@@ -282,7 +293,7 @@ async function run() {
       await click('.chatcli-fab');
       await until(`!!document.querySelector('.chatcli-panel')`, 'the panel');
     }
-    await click('.chatcli-head .chatcli-icon');
+    await click('.chatcli-head .chatcli-close');
     await until(`!document.querySelector('.chatcli-panel') && !!document.querySelector('.chatcli-fab')`, 'the panel to close');
     const gap = await evaluate(`Math.round(window.innerWidth - document.querySelector('.terms_terms').getBoundingClientRect().right)`);
     if (gap > 2) {

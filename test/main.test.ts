@@ -9,6 +9,13 @@ import {decorateKeymaps, decorateMenu, onUnload, onWindow} from '../src/main/ind
 import {CH_TO_MAIN, COMMANDS, rpcOff} from '../src/shared/protocol.ts';
 import {EventEmitter} from 'node:events';
 import {findBinary, parseEnvDump} from '../src/main/environment.ts';
+import {terminalCommand} from '../src/main/agent-bridge.ts';
+import {SetupError, SetupService} from '../src/main/setup.ts';
+import type {HttpResponse} from '../src/main/setup.ts';
+import {createHash} from 'node:crypto';
+import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {integrationEnv, planIntegration} from '../src/main/shell-integration.ts';
 import {defaultConfig} from '../src/shared/config.ts';
 import type {ToRenderer} from '../src/shared/protocol.ts';
@@ -285,4 +292,195 @@ test('every block action has a command: a default key or a menu entry', () => {
   const chatcli = menu.find((m) => m.label === 'ChatCLI');
   assert.equal(menu.indexOf(chatcli!), 1);
   assert.equal(chatcli!.submenu!.length, Object.keys(COMMANDS).length);
+});
+
+test('findBinary: the copy the panel installs is found last, and never by the PATH-only search', () => {
+  const files = new Set(['/home/u/.chatcli/bin/chatcli', '/usr/local/bin/chatcli']);
+  const base = {home: '/home/u', platform: 'linux' as const, env: {PATH: '/usr/bin'}};
+  assert.equal(findBinary('chatcli', {...base, exists: (p) => files.has(p)}), '/usr/local/bin/chatcli');
+  const only = (p: string) => p === '/home/u/.chatcli/bin/chatcli';
+  assert.equal(findBinary('chatcli', {...base, exists: only}), '/home/u/.chatcli/bin/chatcli');
+  assert.equal(findBinary('chatcli', {...base, exists: only, pathOnly: true}), null);
+  const win = {home: 'C:\\Users\\u', platform: 'win32' as const, env: {}};
+  assert.equal(
+    findBinary('chatcli', {...win, exists: (p) => p === 'C:\\Users\\u\\.chatcli\\bin\\chatcli.exe'}),
+    'C:\\Users\\u\\.chatcli\\bin\\chatcli.exe'
+  );
+});
+
+test('terminalCommand: the name when the shell finds it, otherwise where it is', () => {
+  // process.execPath exists; a name that is nowhere stays as typed.
+  assert.equal(terminalCommand('definitely-not-installed-xyz', {PATH: '/nonexistent'}), 'definitely-not-installed-xyz');
+  const dir = mkdtempSync(join(tmpdir(), 'cc cmd-'));
+  try {
+    const bin = join(dir, 'chatcli');
+    writeFileSync(bin, '');
+    assert.equal(terminalCommand('chatcli', {PATH: dir}, 'linux'), 'chatcli');
+    assert.equal(terminalCommand(bin, {PATH: '/nonexistent'}, 'linux'), `'${bin}'`);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+function setupFixture(overrides: {platform?: string; arch?: string; binary?: Buffer; listed?: string} = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'cc-setup-'));
+  const binary = overrides.binary ?? Buffer.from('#!/bin/sh\necho chatcli\n');
+  const sha = createHash('sha256').update(binary).digest('hex');
+  const asset = 'chatcli-linux-amd64';
+  const requests: string[] = [];
+  const execs: Array<{file: string; args: string[]; env: Record<string, string>}> = [];
+  let clock = 1_000_000;
+  let latest = 'v1.248.0';
+  let version = '1.247.0';
+  const http = async (url: string, options: {method?: string; onProgress?: (r: number, t: number) => void}): Promise<HttpResponse> => {
+    requests.push(`${options.method ?? 'GET'} ${url}`);
+    if (options.method === 'HEAD') {
+      return {status: 302, location: `https://github.com/diillson/chatcli/releases/tag/${latest}`, body: Buffer.alloc(0)};
+    }
+    if (url === 'https://github.com/diillson/chatcli/releases/latest/download/checksums.txt') {
+      return {status: 302, location: 'https://objects.githubusercontent.com/sums', body: Buffer.alloc(0)};
+    }
+    if (url === 'https://objects.githubusercontent.com/sums') {
+      return {status: 200, body: Buffer.from(`${overrides.listed ?? sha}  ${asset}\n`)};
+    }
+    if (url === `https://github.com/diillson/chatcli/releases/latest/download/${asset}`) {
+      return {status: 302, location: '/diillson/chatcli/releases/download/v1.248.0/file', body: Buffer.alloc(0)};
+    }
+    if (url === 'https://github.com/diillson/chatcli/releases/download/v1.248.0/file') {
+      options.onProgress?.(binary.length / 2, binary.length);
+      options.onProgress?.(binary.length, binary.length);
+      return {status: 200, body: binary};
+    }
+    return {status: 404, body: Buffer.alloc(0)};
+  };
+  const exec = async (file: string, args: string[], options: {env: Record<string, string>}) => {
+    execs.push({file, args, env: options.env});
+    if (args[0] === '-p') {
+      return {code: 0, stdout: 'Active provider: OPENAI. Available:\n→ OPENAI\n  XAI\n', stderr: ''};
+    }
+    if (args[0] === 'update') {
+      version = latest.replace(/^v/, '');
+      return {code: 0, stdout: '\x1b[32mUpdated\x1b[0m\n\n  done  \n', stderr: ''};
+    }
+    return {code: 0, stdout: `Installed        v${version}\n`, stderr: ''};
+  };
+  const service = new SetupService({
+    home,
+    platform: overrides.platform ?? 'linux',
+    arch: overrides.arch ?? 'x64',
+    http: http as never,
+    exec: exec as never,
+    now: () => clock
+  });
+  return {
+    home,
+    service,
+    requests,
+    execs,
+    binary,
+    advance: (ms: number) => void (clock += ms),
+    release: (tag: string) => void (latest = tag),
+    done: () => rmSync(home, {recursive: true, force: true})
+  };
+}
+
+test('setup: installs the release binary only when it matches the published checksum', async () => {
+  const fx = setupFixture();
+  try {
+    assert.equal(fx.service.canInstall(), true);
+    const progress: number[] = [];
+    const path = await fx.service.install((p) => progress.push(p));
+    assert.equal(path, join(fx.home, '.chatcli', 'bin', 'chatcli'));
+    assert.deepEqual(readFileSync(path), fx.binary);
+    assert.equal(statSync(path).mode & 0o777, 0o755);
+    assert.deepEqual(progress, [50, 99, 100]);
+    assert.deepEqual(readdirSync(join(fx.home, '.chatcli', 'bin')), ['chatcli']);
+    // Redirects were followed, relative ones included.
+    assert.ok(fx.requests.includes('GET https://github.com/diillson/chatcli/releases/download/v1.248.0/file'));
+  } finally {
+    fx.done();
+  }
+
+  const tampered = setupFixture({listed: 'f'.repeat(64)});
+  try {
+    await assert.rejects(tampered.service.install(() => {}), (err: SetupError) => err.code === 'checksum');
+    assert.equal(existsSync(join(tampered.home, '.chatcli', 'bin')), false);
+  } finally {
+    tampered.done();
+  }
+
+  const none = setupFixture({platform: 'linux', arch: 'arm64'});
+  try {
+    assert.equal(none.service.canInstall(), false);
+    await assert.rejects(none.service.install(() => {}), (err: SetupError) => err.code === 'unsupported');
+    assert.deepEqual(none.requests, []);
+  } finally {
+    none.done();
+  }
+});
+
+test('setup: a download that leaves GitHub is refused', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'cc-setup-'));
+  try {
+    const service = new SetupService({
+      home,
+      platform: 'linux',
+      arch: 'x64',
+      http: (async () => ({status: 302, location: 'https://example.com/chatcli', body: Buffer.alloc(0)})) as never
+    });
+    await assert.rejects(service.install(() => {}), (err: SetupError) => err.code === 'download' && /example\.com/.test(err.message));
+  } finally {
+    rmSync(home, {recursive: true, force: true});
+  }
+});
+
+test('setup: the provider is stored where ChatCLI reads it, private to the user', async () => {
+  const fx = setupFixture();
+  try {
+    const file = fx.service.saveProvider('CLAUDEAI', {ANTHROPIC_API_KEY: 'sk-ant-1'}, false, {});
+    assert.equal(file, join(fx.home, '.chatcli', '.env'));
+    assert.equal(readFileSync(file, 'utf8'), 'LLM_PROVIDER=CLAUDEAI\nANTHROPIC_API_KEY=sk-ant-1\n');
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(file).mode & 0o777, 0o600);
+    }
+    // Changing provider keeps what was there and leaves no temporary file.
+    fx.service.saveProvider('OPENAI', {}, true, {});
+    assert.equal(readFileSync(file, 'utf8'), 'LLM_PROVIDER=OPENAI\nANTHROPIC_API_KEY=sk-ant-1\n');
+    assert.deepEqual(readdirSync(join(fx.home, '.chatcli')), ['.env']);
+
+    const custom = join(fx.home, 'elsewhere', 'my.env');
+    assert.equal(fx.service.saveProvider('XAI', {XAI_API_KEY: 'k'}, false, {CHATCLI_DOTENV: custom}), custom);
+    assert.equal(readFileSync(custom, 'utf8'), 'LLM_PROVIDER=XAI\nXAI_API_KEY=k\n');
+    assert.equal(fx.service.dotenvPath({CHATCLI_DOTENV: '~/x.env'}), join(fx.home, 'x.env'));
+
+    assert.throws(() => fx.service.saveProvider('XAI', {}, false, {}), (err: SetupError) => err.code === 'fields' && err.message === 'XAI_API_KEY');
+    assert.throws(() => fx.service.saveProvider('NOPE', {}, false, {}), (err: SetupError) => err.code === 'provider');
+  } finally {
+    fx.done();
+  }
+});
+
+test('setup: providers, the latest version and the update are asked of ChatCLI and GitHub', async () => {
+  const fx = setupFixture();
+  try {
+    assert.deepEqual(await fx.service.providers('/bin/chatcli', {PATH: '/bin'}), {active: 'OPENAI', available: ['OPENAI', 'XAI']});
+    assert.deepEqual(fx.execs[0].args, ['-p', '/provider']);
+    assert.equal(fx.execs[0].env.CHATCLI_LANG, 'en');
+
+    assert.deepEqual(await fx.service.checkUpdate('1.247.0'), {current: '1.247.0', latest: 'v1.248.0', newer: true});
+    assert.deepEqual(await fx.service.checkUpdate('1.248.0'), {current: '1.248.0', latest: 'v1.248.0', newer: false});
+    // Asked once: the answer is kept for six hours, unless forced.
+    assert.equal(fx.requests.filter((r) => r.startsWith('HEAD')).length, 1);
+    fx.release('v1.249.0');
+    fx.advance(5 * 60 * 60 * 1000);
+    assert.equal((await fx.service.checkUpdate('1.248.0')).newer, false);
+    fx.advance(2 * 60 * 60 * 1000);
+    assert.equal((await fx.service.checkUpdate('1.248.0')).latest, 'v1.249.0');
+    fx.release('v1.250.0');
+    assert.equal((await fx.service.checkUpdate('1.248.0', true)).latest, 'v1.250.0');
+
+    assert.deepEqual(await fx.service.update('/bin/chatcli', {}), {ok: true, version: '1.250.0', output: 'Updated\n  done'});
+  } finally {
+    fx.done();
+  }
 });

@@ -5,7 +5,9 @@ import type * as ReactNS from 'react';
 
 import {t} from '../shared/i18n.ts';
 
-import {controller, statusText} from './controller.ts';
+import {PROVIDERS, findProvider} from '../shared/providers.ts';
+
+import {controller, setupErrorText, statusText} from './controller.ts';
 import {setupGuide} from './setup.ts';
 import type {PermissionPrompt, State} from './controller.ts';
 import type {CommandInfo, Item, ModeInfo} from './conversation.ts';
@@ -294,7 +296,7 @@ function EmptyState(props: {prefix: string}) {
   );
 }
 
-function SetupGuide(props: {actions: MarkdownActions}) {
+function SetupGuide(props: {actions: MarkdownActions; setup: State['setup']}) {
   const react = R();
   const ref = react.useRef<HTMLDivElement | null>(null);
   // A guide is read from its first line, unlike a conversation.
@@ -305,8 +307,141 @@ function SetupGuide(props: {actions: MarkdownActions}) {
     'div',
     {className: 'chatcli-item chatcli-setup', ref},
     h('h3', null, h('span', {className: 'chatcli-mark'}), t('setup.title')),
+    h('p', null, t('setup.intro')),
+    h(InstallCard as never, {setup: props.setup}),
+    h('h4', null, t('setup.other')),
     h(Markdown as never, {text: setupGuide(controller.platform()), actions: props.actions}),
     h('button', {type: 'button', className: 'chatcli-btn', onClick: () => controller.recheck()}, t('setup.check'))
+  );
+}
+
+/** One click: the release binary, verified, in the user's own directory. */
+function InstallCard(props: {setup: State['setup']}) {
+  const {setup} = props;
+  if (setup.info && !setup.info.canInstall) {
+    return h('p', {className: 'chatcli-notice'}, setupErrorText('unsupported', controller.platform()));
+  }
+  const running = setup.install === 'running';
+  return h(
+    'div',
+    {className: 'chatcli-card'},
+    h(
+      'button',
+      {type: 'button', className: 'chatcli-btn chatcli-primary', disabled: running, onClick: () => void controller.installChatcli()},
+      running ? t('setup.installing', setup.percent) : setup.install === 'failed' ? t('setup.retry') : t('setup.installNow')
+    ),
+    running ? h('div', {className: 'chatcli-progress'}, h('span', {style: {width: `${setup.percent}%`}})) : null,
+    setup.install === 'failed' ? h('p', {className: 'chatcli-notice chatcli-error'}, setupErrorText(setup.error, setup.errorDetail)) : null,
+    setup.info ? h('p', {className: 'chatcli-hint'}, t('setup.installNowBody', setup.info.installPath)) : null
+  );
+}
+
+/** Keys typed in a form field are the field's, not the terminal's. */
+const ownKeys = {
+  onKeyDown: (event: KeyboardEvent) => event.stopPropagation(),
+  onKeyUp: (event: KeyboardEvent) => event.stopPropagation(),
+  onKeyPress: (event: KeyboardEvent) => event.stopPropagation()
+};
+
+/** Which provider answers, and how ChatCLI reaches it. */
+function ProviderCard(props: {setup: State['setup']; actions: MarkdownActions}) {
+  const react = R();
+  const {setup} = props;
+  const available = setup.providers?.available ?? [];
+  const [id, setId] = react.useState(() => (findProvider(setup.providers?.active ?? '') ?? PROVIDERS[0]).id);
+  const [byLogin, setByLogin] = react.useState(true);
+  const [values, setValues] = react.useState<Record<string, string>>({});
+  const ref = react.useRef<HTMLDivElement | null>(null);
+  react.useEffect(() => {
+    ref.current?.scrollIntoView({block: 'start'});
+  }, []);
+  const spec = findProvider(id) ?? PROVIDERS[0];
+  const login = spec.login !== undefined && byLogin;
+  const command = setup.info?.command ?? 'chatcli';
+  return h(
+    'div',
+    {className: 'chatcli-item chatcli-setup', ref},
+    h('h3', null, h('span', {className: 'chatcli-mark'}), t('providers.title')),
+    h('p', null, t('providers.intro')),
+    h(
+      'select',
+      {
+        className: 'chatcli-field',
+        value: id,
+        ...ownKeys,
+        onChange: (event: {target: HTMLSelectElement}) => {
+          setId(event.target.value);
+          setValues({});
+        }
+      },
+      ...PROVIDERS.map((p) => h('option', {key: p.id, value: p.id}, available.includes(p.id) ? `${p.label} · ${t('providers.ready')}` : p.label))
+    ),
+    spec.note ? h(Markdown as never, {text: t(`providers.note.${spec.note}`), actions: props.actions}) : null,
+    spec.login
+      ? h(
+          'div',
+          {className: 'chatcli-choice'},
+          h('label', null, h('input', {type: 'radio', checked: byLogin, onChange: () => setByLogin(true)}), t('providers.useLogin')),
+          h('label', null, h('input', {type: 'radio', checked: !byLogin, onChange: () => setByLogin(false)}), t('providers.useKey'))
+        )
+      : null,
+    login
+      ? h(Markdown as never, {text: t('providers.loginSteps', command, spec.login ?? ''), actions: props.actions})
+      : spec.fields.map((field) =>
+          h(
+            'label',
+            {key: `${spec.id}:${field.env}`, className: 'chatcli-form-row'},
+            h('code', null, field.env),
+            field.required ? null : h('span', {className: 'chatcli-hint'}, ` ${t('providers.optional')}`),
+            h('input', {
+              className: 'chatcli-field',
+              type: field.secret ? 'password' : 'text',
+              autoComplete: 'off',
+              spellCheck: false,
+              placeholder: field.placeholder ?? '',
+              value: values[field.env] ?? '',
+              ...ownKeys,
+              onChange: (event: {target: HTMLInputElement}) => setValues({...values, [field.env]: event.target.value})
+            })
+          )
+        ),
+    setup.error !== '' ? h('p', {className: 'chatcli-notice chatcli-error'}, setupErrorText(setup.error, setup.errorDetail)) : null,
+    h(
+      'div',
+      {className: 'chatcli-actions'},
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'chatcli-btn chatcli-primary',
+          disabled: setup.saving,
+          onClick: () => void controller.saveProvider(spec.id, values, login)
+        },
+        setup.saving ? t('providers.saving') : t('providers.save')
+      ),
+      h('button', {type: 'button', className: 'chatcli-btn chatcli-cancel', onClick: () => controller.closeProviders()}, t('providers.cancel'))
+    ),
+    setup.info ? h('p', {className: 'chatcli-hint'}, t('providers.stored', setup.info.dotenvPath)) : null
+  );
+}
+
+/** A newer ChatCLI: being installed, or waiting for a click. */
+function UpdateCard(props: {state: State; actions: MarkdownActions}) {
+  const {update, setup} = props.state;
+  if (update.state === 'none') {
+    return null;
+  }
+  if (update.state === 'updating') {
+    return h('div', {className: 'chatcli-working'}, h('span', {className: 'chatcli-spark'}), t('update.updating', update.latest));
+  }
+  const command = `${setup.info?.command ?? 'chatcli'} update`;
+  return h(
+    'div',
+    {className: 'chatcli-item chatcli-card'},
+    h('p', null, t('update.available', update.latest)),
+    update.detail === ''
+      ? h('button', {type: 'button', className: 'chatcli-btn chatcli-primary', onClick: () => void controller.updateChatcli()}, t('update.now'))
+      : h(Markdown as never, {text: `${t('update.manual')}\n\n\`\`\`sh\n${command}\n\`\`\``, actions: props.actions})
   );
 }
 
@@ -404,8 +539,11 @@ function Panel(props: {state: State; layout: Layout; width: number; actions: Mar
             ...conversation.modes.map((m) => h('option', {key: m.id, value: m.id, title: m.description}, m.name))
           )
         : null,
+      setup
+        ? null
+        : h('button', {type: 'button', className: 'chatcli-icon chatcli-gear', title: t('providers.open'), onClick: () => controller.openProviders()}, '⚙'),
       h('button', {type: 'button', className: 'chatcli-icon', title: t('panel.new'), onClick: () => controller.newChat()}, '＋'),
-      h('button', {type: 'button', className: 'chatcli-icon', title: t('panel.close'), onClick: () => controller.close()}, '✕')
+      h('button', {type: 'button', className: 'chatcli-icon chatcli-close', title: t('panel.close'), onClick: () => controller.close()}, '✕')
     ),
     h(
       'div',
@@ -419,9 +557,11 @@ function Panel(props: {state: State; layout: Layout; width: number; actions: Mar
           }
         }
       },
-      conversation.items.length === 0 && !isError ? h(EmptyState as never, {prefix: controller.getConfig().nlPrefix}) : null,
+      conversation.items.length === 0 && !isError && !state.setup.providersOpen ? h(EmptyState as never, {prefix: controller.getConfig().nlPrefix}) : null,
       ...items,
-      setup ? h(SetupGuide as never, {actions}) : null,
+      setup ? h(SetupGuide as never, {actions, setup: state.setup}) : null,
+      !setup && state.setup.providersOpen ? h(ProviderCard as never, {actions, setup: state.setup}) : null,
+      h(UpdateCard as never, {state, actions}),
       isError && !setup && conversation.items.every((i) => i.kind !== 'notice')
         ? h('div', {className: 'chatcli-item chatcli-notice chatcli-error'}, statusText(status))
         : null,

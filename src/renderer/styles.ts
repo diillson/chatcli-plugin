@@ -143,6 +143,31 @@ export const css = `
 .chatcli-setup { padding: 6px 2px; }
 .chatcli-setup h3 { color: var(--cc-text); font-size: 14px; margin: 0 0 8px; font-weight: 600; }
 .chatcli-setup .chatcli-btn { margin-top: 10px; }
+.chatcli-setup h4 { color: var(--cc-dim); font-size: 11px; margin: 16px 0 6px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.chatcli-setup p { margin: 0 0 8px; }
+.chatcli-card { border: 1px solid var(--cc-border); background: var(--cc-panel); border-radius: 6px; padding: 10px; }
+.chatcli-card p { margin: 0 0 8px; }
+.chatcli-card .chatcli-btn { margin-top: 0; }
+.chatcli-hint { color: var(--cc-dim); font-size: 11px; margin: 8px 0 0; overflow-wrap: anywhere; }
+.chatcli-btn.chatcli-primary {
+  border-color: transparent; color: #04121a; font-weight: 600; padding: 5px 12px;
+  background: linear-gradient(135deg, var(--cc-brand), var(--cc-brand-2));
+}
+.chatcli-btn.chatcli-primary:hover { filter: brightness(1.08); border-color: transparent; }
+.chatcli-btn:disabled { opacity: 0.6; cursor: default; }
+.chatcli-progress { height: 3px; background: var(--cc-raised); border-radius: 2px; margin-top: 8px; overflow: hidden; }
+.chatcli-progress span { display: block; height: 100%; background: linear-gradient(90deg, var(--cc-brand), var(--cc-brand-2)); transition: width 0.2s; }
+.chatcli-field {
+  display: block; width: 100%; box-sizing: border-box; margin: 4px 0 8px; padding: 5px 7px; font: inherit; font-size: 12px;
+  color: var(--cc-text); background: var(--cc-ground); border: 1px solid var(--cc-border); border-radius: 4px; outline: none;
+}
+.chatcli-field:focus { border-color: var(--cc-brand); }
+.chatcli-form-row { display: block; font-size: 12px; }
+.chatcli-form-row code { font-size: 11px; color: var(--cc-text); }
+.chatcli-choice { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 8px; font-size: 12px; }
+.chatcli-choice label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.chatcli-choice input { accent-color: var(--cc-brand); margin: 0; }
+.chatcli-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .chatcli-user {
   margin-left: 28px; padding: 7px 10px; border-radius: 8px 8px 2px 8px;
   background: color-mix(in srgb, var(--cc-brand) 14%, var(--cc-panel));

@@ -197,7 +197,8 @@ export function decorateMenu(template: MenuItem[]): MenuItem[] {
       item(t('menu.fix'), COMMANDS.fixLast),
       item(t('menu.attach'), COMMANDS.attachLast),
       item(t('menu.copyOutput'), COMMANDS.copyLastOutput),
-      item(t('menu.new'), COMMANDS.newChat)
+      item(t('menu.new'), COMMANDS.newChat),
+      item(t('menu.providers'), COMMANDS.providers)
     ]
   };
   // Before the last two entries (Window, Help), where application menus go.

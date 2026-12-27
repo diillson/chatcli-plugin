@@ -38,10 +38,13 @@ Interface em inglês e português do Brasil, seguindo o idioma do sistema.
 - [Chatty](https://github.com/diillson/chatty), que já vem com o plugin, ou
   Hyper 4 (o [fork quine-global](https://github.com/quine-global/hyper) é o
   mantido), no macOS, Linux ou Windows
-- ChatCLI 1.247 ou mais novo. Se não estiver instalado, o painel mostra um
-  roteiro com os comandos para instalar e configurar pelo próprio terminal
+- ChatCLI 1.247 ou mais novo. Se não estiver instalado, o painel instala para
+  você (a última release, conferida com o SHA-256 publicado) e pergunta qual
+  provedor de modelo usar
 - zsh ou bash para os blocos de comando e os pedidos com `# ` (o painel e o
-  `Cmd+Shift+K` funcionam com qualquer shell, inclusive PowerShell e fish)
+  `Cmd+Shift+K` funcionam com qualquer shell, inclusive PowerShell e fish). No
+  Windows os blocos de comando ainda não estão disponíveis; o painel e o
+  `Alt+Shift+K` estão
 
 ## Instalar
 
@@ -90,6 +93,23 @@ Hyper para carregar a nova versão.
 Hyper e cria o link do repositório em `plugins/local`. O Hyper precisa ter sido
 aberto uma vez para que a configuração exista.
 
+## ChatCLI: instalação, provedor e atualizações
+
+O painel cuida do agente com que conversa:
+
+- **Instalação.** Sem o ChatCLI na máquina, o painel oferece **Instalar o
+  ChatCLI**: baixa a última release para o sistema, confere com o SHA-256
+  publicado e coloca em `~/.chatcli/bin`. Os comandos do Homebrew e do Go
+  também são oferecidos, com um botão **Executar**.
+- **Provedor.** Sem provedor de modelo configurado, o painel pede um dos
+  quinze que o ChatCLI suporta: entrada pela conta (Anthropic, OpenAI, GitHub
+  Copilot) ou chave de API, guardada em `~/.chatcli/.env` com acesso só para
+  você. O botão ⚙ e **ChatCLI → Provedor de Modelo…** trocam depois.
+- **Atualizações.** Quando sai um ChatCLI mais novo, o painel roda o
+  atualizador do próprio ChatCLI (`chatcli update`), pelo mesmo canal da
+  instalação. Uma conversa em andamento mantém o agente. `"autoUpdate": false`
+  transforma isso em um aviso.
+
 ## Teclas
 
 | Ação | macOS | Linux e Windows |
@@ -124,6 +144,7 @@ Em `config.chatcli` no `chatty.json` ou no `hyper.json`. Todas as chaves são op
 | `panelWidth` | `420` | Largura inicial do painel em pixels (arraste a borda para redimensionar) |
 | `blockActions` | `true` | Desenha a barra e a etiqueta nos comandos concluídos |
 | `maxContextLines` | `300` | Máximo de linhas da saída de um comando enviadas ao agente (o final é mantido) |
+| `autoUpdate` | `true` | Atualiza o ChatCLI com o atualizador dele quando sai uma release mais nova; `false` só avisa |
 | `locale` | `"auto"` | `auto`, `en` ou `pt` |
 
 ## Como funciona

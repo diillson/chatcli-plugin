@@ -92,14 +92,91 @@ test('the setup guide offers an install that fits the platform, in both language
     setLocale(locale);
     const shell = (platform: string) =>
       parseMarkdown(setupGuide(platform)).flatMap((b) => (b.type === 'code' ? [b.text.trim()] : []));
-    assert.deepEqual(shell('darwin'), [
-      'brew tap diillson/chatcli && brew install chatcli',
-      'go install github.com/diillson/chatcli@latest',
-      'chatcli'
-    ]);
-    assert.deepEqual(shell('win32'), ['go install github.com/diillson/chatcli@latest', 'chatcli']);
+    assert.deepEqual(shell('darwin'), ['brew tap diillson/chatcli && brew install chatcli', 'go install github.com/diillson/chatcli@latest']);
+    assert.deepEqual(shell('win32'), ['go install github.com/diillson/chatcli@latest']);
     assert.ok(setupGuide('linux').includes(RELEASES_URL));
     assert.ok(!/\{\d\}/.test(setupGuide('linux')), 'no placeholder is left unfilled');
   }
   setLocale('en');
+});
+
+test('providers: the fifteen ChatCLI knows, each with what it needs', async () => {
+  const {PROVIDERS, findProvider, providerChoice} = await import('../src/shared/providers.ts');
+  assert.equal(PROVIDERS.length, 15);
+  assert.equal(new Set(PROVIDERS.map((p) => p.id)).size, 15);
+  for (const p of PROVIDERS) {
+    assert.match(p.id, /^[A-Z][A-Z0-9_]*$/);
+    for (const f of p.fields) {
+      assert.match(f.env, /^[A-Z][A-Z0-9_]*$/);
+    }
+  }
+  assert.deepEqual(PROVIDERS.filter((p) => p.login).map((p) => p.login), ['anthropic', 'openai-codex', 'github-copilot']);
+
+  const claude = findProvider('CLAUDEAI')!;
+  // An account sign-in stores only the choice; a key is asked for otherwise.
+  assert.deepEqual(providerChoice(claude, {ANTHROPIC_API_KEY: 'ignored'}, true), {ok: true, values: {LLM_PROVIDER: 'CLAUDEAI'}, missing: [], invalid: []});
+  assert.deepEqual(providerChoice(claude, {}, false).missing, ['ANTHROPIC_API_KEY']);
+  assert.deepEqual(providerChoice(claude, {ANTHROPIC_API_KEY: '  sk-1  '}, false).values, {LLM_PROVIDER: 'CLAUDEAI', ANTHROPIC_API_KEY: 'sk-1'});
+  assert.deepEqual(providerChoice(claude, {ANTHROPIC_API_KEY: 'a\nb'}, false).invalid, ['ANTHROPIC_API_KEY']);
+  // A provider without a sign-in ignores the flag.
+  assert.equal(providerChoice(findProvider('XAI')!, {}, true).ok, false);
+  assert.deepEqual(providerChoice(findProvider('OLLAMA')!, {OLLAMA_MODEL: 'llama3.3'}, false).values, {
+    LLM_PROVIDER: 'OLLAMA',
+    OLLAMA_ENABLED: 'true',
+    OLLAMA_MODEL: 'llama3.3'
+  });
+  assert.deepEqual(providerChoice(findProvider('DEVIN')!, {}, false), {ok: true, values: {LLM_PROVIDER: 'DEVIN'}, missing: [], invalid: []});
+  assert.equal(findProvider('NOPE'), undefined);
+});
+
+test('providers: the list ChatCLI prints is read with or without colors', async () => {
+  const {parseProviderList} = await import('../src/shared/providers.ts');
+  const out = 'Active provider: CLAUDEAI. Available:\n\x1b[36m→ CLAUDEAI\x1b[0m\n  OPENAI\n  OPENAI_ASSISTANT\nUse /provider <name> to switch (or just /provider for the list).\n';
+  assert.deepEqual(parseProviderList(out), {active: 'CLAUDEAI', available: ['CLAUDEAI', 'OPENAI', 'OPENAI_ASSISTANT']});
+  // No provider at all, said by ChatCLI itself.
+  assert.deepEqual(parseProviderList('Active provider: . Available:\nUse /provider <name> to switch (or just /provider for the list).\n'), {
+    active: '',
+    available: []
+  });
+  // Anything else is not an answer: nothing is concluded from it.
+  assert.equal(parseProviderList(''), null);
+  assert.equal(parseProviderList('No LLM provider is configured.\n'), null);
+  assert.equal(parseProviderList('OPENAI\nXAI\n'), null);
+});
+
+test('dotenv: a variable is replaced where it stands and everything else is kept', async () => {
+  const {quoteValue, updateDotenv} = await import('../src/shared/dotenv.ts');
+  const before = '# mine\nexport LLM_PROVIDER=OPENAI\n\nOTHER="keep me"\nLLM_PROVIDER=OLD\n';
+  assert.equal(
+    updateDotenv(before, {LLM_PROVIDER: 'CLAUDEAI', ANTHROPIC_API_KEY: 'sk-ant-1'}),
+    '# mine\nLLM_PROVIDER=CLAUDEAI\n\nOTHER="keep me"\nANTHROPIC_API_KEY=sk-ant-1\n'
+  );
+  assert.equal(updateDotenv('', {A: '1'}), 'A=1\n');
+  assert.equal(updateDotenv('A=0', {A: '1'}), 'A=1\n');
+  assert.equal(updateDotenv('A=0\r\nB=2\r\n', {A: '1'}), 'A=1\r\nB=2\r\n');
+  assert.equal(quoteValue('plain-KEY_1.2/x:y@z'), 'plain-KEY_1.2/x:y@z');
+  assert.equal(quoteValue('has space #x $y'), "'has space #x $y'");
+  assert.equal(quoteValue(`it's "$5"`), '"it\'s \\"\\$5\\""');
+});
+
+test('release: the file for each system, its checksum, and version order', async () => {
+  const {checksumFor, isNewer, releaseAsset, tagFromLocation} = await import('../src/shared/release.ts');
+  assert.equal(releaseAsset('darwin', 'arm64'), 'chatcli-darwin-arm64');
+  assert.equal(releaseAsset('darwin', 'x64'), 'chatcli-darwin-amd64');
+  assert.equal(releaseAsset('linux', 'x64'), 'chatcli-linux-amd64');
+  assert.equal(releaseAsset('linux', 'arm64'), null);
+  assert.equal(releaseAsset('win32', 'x64'), 'chatcli-windows-amd64.exe');
+  assert.equal(releaseAsset('win32', 'arm64'), 'chatcli-windows-amd64.exe');
+  assert.equal(releaseAsset('freebsd', 'x64'), null);
+  const sums = `${'a'.repeat(64)}  chatcli-linux-amd64\n${'B'.repeat(64)} *chatcli-darwin-arm64\nnot a line\n`;
+  assert.equal(checksumFor(sums, 'chatcli-linux-amd64'), 'a'.repeat(64));
+  assert.equal(checksumFor(sums, 'chatcli-darwin-arm64'), 'b'.repeat(64));
+  assert.equal(checksumFor(sums, 'chatcli-darwin'), null);
+  assert.equal(tagFromLocation('https://github.com/diillson/chatcli/releases/tag/v1.248.0'), 'v1.248.0');
+  assert.equal(tagFromLocation('https://github.com/diillson/chatcli/releases'), null);
+  assert.equal(isNewer('v1.248.0', '1.247.9'), true);
+  assert.equal(isNewer('1.248.0', 'v1.248.0'), false);
+  assert.equal(isNewer('1.10.0', '1.9.9'), true);
+  assert.equal(isNewer('1.248.0', 'dev'), false);
+  assert.equal(isNewer('', '1.0.0'), false);
 });

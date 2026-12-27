@@ -6,11 +6,12 @@ import type {ChildProcess, SpawnOptions} from 'node:child_process';
 import {homedir} from 'node:os';
 
 import type {PluginConfig} from '../shared/config.ts';
-import type {AgentStatus, PermissionOutcome, ToMain, ToRenderer} from '../shared/protocol.ts';
+import type {AgentStatus, PermissionOutcome, SetupOp, ToMain, ToRenderer} from '../shared/protocol.ts';
 
 import {AcpClient} from './acp-client.ts';
 import type {RpcError} from './acp-client.ts';
 import {directoryExists, findBinary, shellEnvironment} from './environment.ts';
+import {SetupError, SetupService} from './setup.ts';
 
 export interface BridgeDeps {
   send: (message: ToRenderer) => void;
@@ -18,7 +19,24 @@ export interface BridgeDeps {
   version: string;
   spawn?: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
   environment?: () => Promise<Record<string, string>>;
+  setup?: SetupService;
 }
+
+/**
+ * What to type at a prompt to run ChatCLI: its name when the shell finds it,
+ * otherwise the path it was found at (a copy installed by the panel is not on
+ * the PATH).
+ */
+export function terminalCommand(binary: string, env: Record<string, string>, platform: NodeJS.Platform = process.platform): string {
+  const command = findBinary(binary, {env, platform, pathOnly: true}) ? binary : (findBinary(binary, {env, platform}) ?? binary);
+  if (/^[A-Za-z0-9_./:\\~+-]+$/.test(command)) {
+    return command;
+  }
+  return platform === 'win32' ? `"${command}"` : `'${command.replace(/'/g, `'\\''`)}'`;
+}
+
+/** One for the whole app: windows share its download and its version check. */
+const sharedSetup = new SetupService();
 
 const handshakeTimeoutMs = 30000;
 
@@ -57,6 +75,9 @@ export class AgentBridge {
         break;
       case 'notify':
         this.client?.notify(message.method, message.params);
+        break;
+      case 'setup':
+        void this.runSetup(message.id, message.request);
         break;
       case 'permission-reply':
         this.answerPermission(message.key, message.outcome);
@@ -185,6 +206,51 @@ export class AgentBridge {
       this.setStatus({state: 'error', code: 'handshake-failed', detail: (err as RpcError).message});
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  private async runSetup(id: number, request: SetupOp): Promise<void> {
+    const setup = this.deps.setup ?? sharedSetup;
+    try {
+      const config = this.deps.getConfig();
+      const env = {...(await (this.deps.environment ?? shellEnvironment)()), ...config.env};
+      const binary = () => {
+        const found = findBinary(config.binary, {env});
+        if (!found) {
+          throw new SetupError('not-found', config.binary);
+        }
+        return found;
+      };
+      let result: unknown;
+      switch (request.op) {
+        case 'info':
+          result = {
+            canInstall: setup.canInstall(),
+            installPath: setup.installPath(),
+            dotenvPath: setup.dotenvPath(env),
+            command: terminalCommand(config.binary, env)
+          };
+          break;
+        case 'install':
+          result = {path: await setup.install((percent) => this.deps.send({t: 'setup-progress', percent}))};
+          break;
+        case 'providers':
+          result = await setup.providers(binary(), env);
+          break;
+        case 'save':
+          result = {file: setup.saveProvider(request.provider, request.values, request.login, env)};
+          break;
+        case 'check-update':
+          result = await setup.checkUpdate(request.current, request.force === true);
+          break;
+        case 'update':
+          result = await setup.update(binary(), env);
+          break;
+      }
+      this.deps.send({t: 'response', id, result});
+    } catch (err) {
+      const reason = err instanceof SetupError ? err.code : 'failed';
+      this.deps.send({t: 'response', id, error: {code: -32050, message: (err as Error).message, reason}});
     }
   }
 

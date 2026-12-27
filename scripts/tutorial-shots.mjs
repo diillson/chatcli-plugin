@@ -59,7 +59,7 @@ async function shoot(locale) {
 
   // ---- the main storyline ----
   demoProject(locale);
-  let hyper = await launchHyper({work, home: demo, config: {...base, chatcli: {binary, locale, panelWidth: 430}}});
+  let hyper = await launchHyper({work, home: demo, config: {...base, chatcli: {binary, locale, panelWidth: 430, autoUpdate: false}}});
   try {
     const {until, typeInTerminal, click, chipButton, key, evaluate, mouse} = hyper;
     const shot = async (name) => {
@@ -114,7 +114,13 @@ async function shoot(locale) {
     await shot('attach');
     await click('.chatcli-attachments .chatcli-tag button');
 
-    await click('.chatcli-head .chatcli-icon');
+    await click('.chatcli-gear');
+    await until(`document.querySelectorAll('.chatcli-setup select option').length === 15`, 'the provider card');
+    await shot('providers');
+    await click('.chatcli-cancel');
+    await until(`!document.querySelector('.chatcli-setup')`, 'the provider card to close');
+
+    await click('.chatcli-head .chatcli-close');
     await until(`!document.querySelector('.chatcli-panel')`, 'the panel to close');
     await sleep(2500); // Hyper shows the new grid size for a moment
     await hyper.focusTerminal();
@@ -131,7 +137,7 @@ async function shoot(locale) {
   hyper = await launchHyper({
     work,
     home: demo,
-    config: {...base, chatcli: {binary: join(demo, 'missing', 'chatcli'), locale, panelWidth: 430}}
+    config: {...base, chatcli: {binary: join(demo, 'missing', 'chatcli'), locale, panelWidth: 430, autoUpdate: false}}
   });
   try {
     await hyper.ready();

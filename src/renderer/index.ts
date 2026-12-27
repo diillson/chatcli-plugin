@@ -117,6 +117,9 @@ function runCommand(command: string): void {
       controller.open();
       controller.newChat();
       break;
+    case COMMANDS.providers:
+      controller.openProviders();
+      break;
     case COMMANDS.explainLast:
       onLastBlock((integration, block) => blockActions.explain(integration, block, 'explain'));
       break;
@@ -217,7 +220,8 @@ export function decorateTerms(Terms: ReactNS.ComponentType<AnyProps>, env: Decor
         [COMMANDS.fixLast]: handler(COMMANDS.fixLast),
         [COMMANDS.attachLast]: handler(COMMANDS.attachLast),
         [COMMANDS.copyLastOutput]: handler(COMMANDS.copyLastOutput),
-        [COMMANDS.newChat]: handler(COMMANDS.newChat)
+        [COMMANDS.newChat]: handler(COMMANDS.newChat),
+        [COMMANDS.providers]: handler(COMMANDS.providers)
       });
       (this.props.onDecorated as ((t: unknown) => void) | undefined)?.(terms);
     };

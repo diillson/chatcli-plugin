@@ -35,10 +35,12 @@ Interface in English and Brazilian Portuguese, following the system language.
 - [Chatty](https://github.com/diillson/chatty), which ships with the plugin, or
   Hyper 4 (the [quine-global fork](https://github.com/quine-global/hyper) is the
   maintained one), on macOS, Linux or Windows
-- ChatCLI 1.247 or newer. If it is not installed, the panel shows a setup
-  guide with the commands to install and configure it from the terminal
+- ChatCLI 1.247 or newer. If it is not installed, the panel installs it for
+  you (the latest release, checked against its published SHA-256) and asks
+  which model provider to use
 - zsh or bash for command blocks and `# ` requests (the panel and
-  `Cmd+Shift+K` work with any shell, PowerShell and fish included)
+  `Cmd+Shift+K` work with any shell, PowerShell and fish included). On Windows
+  command blocks are not available yet; the panel and `Alt+Shift+K` are
 
 ## Install
 
@@ -86,6 +88,23 @@ load the new build.
 and links the checkout under `plugins/local`. Hyper must have been opened once
 so that its config exists.
 
+## ChatCLI: install, provider and updates
+
+The panel takes care of the agent it talks to:
+
+- **Install.** Without ChatCLI on the machine, the panel offers **Install
+  ChatCLI**: it downloads the latest release for the system, checks it against
+  the published SHA-256 and puts it in `~/.chatcli/bin`. The Homebrew and Go
+  commands are offered too, with a **Run** button.
+- **Provider.** With no model provider configured, the panel asks for one of
+  the fifteen ChatCLI supports: an account sign-in (Anthropic, OpenAI, GitHub
+  Copilot) or an API key, stored in `~/.chatcli/.env` with access for you only.
+  The ⚙ button and **ChatCLI → Model Provider…** change it later.
+- **Updates.** When a newer ChatCLI is released, the panel runs ChatCLI's own
+  updater (`chatcli update`), through the channel it was installed by. A
+  conversation under way keeps its agent. `"autoUpdate": false` turns this
+  into a notice.
+
 ## Keys
 
 | Action | macOS | Linux and Windows |
@@ -120,6 +139,7 @@ Under `config.chatcli` in `chatty.json` or `hyper.json`. Every key is optional.
 | `panelWidth` | `420` | Initial panel width in pixels (drag its edge to resize) |
 | `blockActions` | `true` | Draw the bar and chip on finished commands |
 | `maxContextLines` | `300` | Most output lines of a command sent to the agent (the end is kept) |
+| `autoUpdate` | `true` | Update ChatCLI with its own updater when a newer release exists; `false` only tells you about it |
 | `locale` | `"auto"` | `auto`, `en` or `pt` |
 
 ## How it works

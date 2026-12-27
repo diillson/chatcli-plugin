@@ -90,6 +90,33 @@ test('zsh: a ZDOTDIR the user already had is honored and put back', {skip: !exis
 });
 
 for (const bash of ['/bin/bash', '/opt/homebrew/bin/bash', '/usr/local/bin/bash']) {
+  // Other startup scripts hook the prompt too, before and after ours, as a
+  // string or (bash 5.1+) as an array. None of it may pass for a command.
+  test(`bash (${bash}): prompt hooks added by others are not commands`, {skip: !existsSync(bash)}, () => {
+    const profile = [
+      'hook_a() { :; }; hook_b() { :; }; hook_late() { :; }',
+      'if [ "${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}" -ge 51 ]; then',
+      '  PROMPT_COMMAND=(hook_a "hook_b;")',
+      'else',
+      '  PROMPT_COMMAND="hook_a; hook_b;"',
+      'fi',
+      ''
+    ].join('\n');
+    const late =
+      'if [ "${BASH_VERSINFO[0]}${BASH_VERSINFO[1]}" -ge 51 ]; then PROMPT_COMMAND+=(hook_late); else PROMPT_COMMAND="$PROMPT_COMMAND;hook_late"; fi\n';
+    const dir = home({'.bash_profile': profile});
+    try {
+      const {out, blocks} = runShell(bash, 'echo first\n' + late + '\n\necho second; false\necho third\n', dir);
+      assert.deepEqual(
+        blocks.map((b) => [b.command.split(';')[0].slice(0, 12), b.exitCode]),
+        [['echo first', 0], ['if [ "${BASH', 0], ['echo second', 1], ['echo third', 0]]
+      );
+      assert.doesNotMatch(out, /syntax error|command not found/);
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
   test(`bash (${bash}): blocks and the login profile`, {skip: !existsSync(bash)}, () => {
     const dir = home({'.bash_profile': 'export FROM_PROFILE=1\nPROMPT_COMMAND="true;"\n'});
     try {

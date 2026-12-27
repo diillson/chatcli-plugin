@@ -392,7 +392,10 @@ test('setup: installs the release binary only when it matches the published chec
     const path = await fx.service.install((p) => progress.push(p));
     assert.equal(path, join(fx.home, '.chatcli', 'bin', 'chatcli'));
     assert.deepEqual(readFileSync(path), fx.binary);
-    assert.equal(statSync(path).mode & 0o777, 0o755);
+    // Windows has no executable bit.
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(path).mode & 0o777, 0o755);
+    }
     assert.deepEqual(progress, [50, 99, 100]);
     assert.deepEqual(readdirSync(join(fx.home, '.chatcli', 'bin')), ['chatcli']);
     // Redirects were followed, relative ones included.

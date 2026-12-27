@@ -71,7 +71,17 @@ test('zsh: blocks, user startup files, ZDOTDIR and history restored', {skip: !ex
     checkBlocks(blocks.slice(0, 4));
     assert.ok(tracker.ready);
     assert.match(out, /nonce=gone/);
-    assert.ok(out.includes(`probe rc=${dir} env=1 zdot=unset hist=${dir}/.zsh_history`), out);
+    // The history file is whatever this system's zsh uses without the plugin:
+    // macOS sets one in /etc/zshrc, Debian and Ubuntu leave it unset.
+    const plain = spawnSync('/bin/zsh', ['-i'], {
+      input: 'echo "plain hist=$HISTFILE"\n',
+      env: {HOME: dir, PATH: '/usr/bin:/bin', TERM: 'xterm-256color'},
+      encoding: 'utf8',
+      timeout: 20000
+    });
+    const hist = /plain hist=(.*)/.exec(plain.stdout)?.[1];
+    assert.ok(hist !== undefined, plain.stdout + plain.stderr);
+    assert.ok(out.includes(`probe rc=${dir} env=1 zdot=unset hist=${hist}\n`), out);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

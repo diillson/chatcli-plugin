@@ -8,7 +8,7 @@
 // spec defaults to the latest GitHub release; pass "chatcli-plugin" to check
 // the npm package.
 
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {agentWrapper, launchHyper, root, sleep} from './lib/hyper-driver.mjs';
@@ -18,15 +18,19 @@ const spec =
 const work = join(root, '.e2e');
 const binary = agentWrapper(join(root, '.e2e-side', 'bin'), join(root, 'test', 'fixtures', 'fake-agent.mjs'));
 const config = {shell: '/bin/zsh', chatcli: {binary, locale: 'en'}};
+// A home of its own: the install must not depend on this machine's npm or
+// yarn settings (a private registry mirror, for one).
+const home = join(root, '.e2e-side', 'install-home');
+mkdirSync(home, {recursive: true});
 const installed = join(work, 'xdg', 'Hyper', 'plugins', 'node_modules', 'chatcli-plugin', 'package.json');
 
 console.log(`installing ${spec}`);
-let hyper = await launchHyper({work, config, plugins: [spec]});
+let hyper = await launchHyper({work, config, home, plugins: [spec]});
 try {
   const deadline = Date.now() + 180000;
   while (!existsSync(installed)) {
     if (Date.now() > deadline) {
-      console.log(hyper.appLog().split('\n').slice(-20).join('\n'));
+      console.log(hyper.appLog().split('\n').filter((l) => /yarn|error|registry|plugin/i.test(l)).slice(-12).join('\n').slice(0, 1500));
       throw new Error('Hyper did not install the plugin in time');
     }
     await sleep(1000);
@@ -38,7 +42,7 @@ try {
 const version = JSON.parse(readFileSync(installed, 'utf8')).version;
 console.log(`ok   Hyper installed chatcli-plugin ${version}`);
 
-hyper = await launchHyper({work, config, plugins: [spec], keep: true});
+hyper = await launchHyper({work, config, home, plugins: [spec], keep: true});
 try {
   await hyper.ready();
   await hyper.click('.chatcli-fab');

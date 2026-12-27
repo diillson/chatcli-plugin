@@ -7,6 +7,15 @@ updates:
     groups:
       dev-dependencies:
         patterns: ['*']
+    # These describe what the host provides, so they follow the host and not
+    # the latest release: Hyper 4 ships React 18, xterm 5 and Electron's Node 22.
+    ignore:
+      - dependency-name: '@types/react'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@xterm/xterm'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:

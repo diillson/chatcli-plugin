@@ -5,6 +5,13 @@ name: Release
 on:
   push:
     tags: ['v*.*.*']
+  # Finishes a release whose npm publish did not go through: run it by hand
+  # with the tag. What already exists (the GitHub release) is left as it is.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to publish, such as v0.1.1
+        required: true
 
 permissions:
   contents: read
@@ -16,16 +23,18 @@ jobs:
     permissions:
       contents: write
       id-token: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
           registry-url: https://registry.npmjs.org
       - name: The tag matches the package version
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           version="v$(node -p "require('./package.json').version")"
           if [ "$version" != "$TAG" ]; then
@@ -37,19 +46,28 @@ jobs:
       - name: Pack
         run: |
           npm pack
-          cp "chatcli-plugin-${GITHUB_REF_NAME#v}.tgz" chatcli-plugin.tgz
+          cp "chatcli-plugin-${TAG#v}.tgz" chatcli-plugin.tgz
           sha256sum chatcli-plugin-*.tgz chatcli-plugin.tgz > SHA256SUMS
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" chatcli-plugin-*.tgz chatcli-plugin.tgz SHA256SUMS --title "$TAG" --generate-notes --verify-tag
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::notice::Release $TAG already exists: left as it is."
+            exit 0
+          fi
+          gh release create "$TAG" chatcli-plugin-*.tgz chatcli-plugin.tgz SHA256SUMS --title "$TAG" --generate-notes --verify-tag
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ -z "$NODE_AUTH_TOKEN" ]; then
             echo "::notice::NPM_TOKEN is not set: skipped the npm publish."
+            exit 0
+          fi
+          version="${TAG#v}"
+          if [ "$(npm view "chatcli-plugin@$version" version 2>/dev/null)" = "$version" ]; then
+            echo "::notice::chatcli-plugin@$version is already on npm."
             exit 0
           fi
           npm publish --provenance --access public

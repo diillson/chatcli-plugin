@@ -44,17 +44,12 @@ Add the plugin to `plugins` in Hyper's `hyper.json` (Hyper → Preferences) and
 restart Hyper:
 
 ```json
-"plugins": ["chatcli-plugin"]
-```
-
-Hyper downloads and installs it on its own, and keeps it up to date. From a
-terminal, `hyper i chatcli-plugin` does the same.
-
-To install a release straight from GitHub instead of npm:
-
-```json
 "plugins": ["chatcli-plugin#https://github.com/diillson/chatcli-plugin/releases/latest/download/chatcli-plugin.tgz"]
 ```
+
+Hyper downloads and installs it on its own. To stay on one version, use the
+URL of that release's `chatcli-plugin-<version>.tgz` from the
+[releases page](https://github.com/diillson/chatcli-plugin/releases).
 
 New here? The [tutorial](docs/tutorial.md) walks through everything with
 screenshots.

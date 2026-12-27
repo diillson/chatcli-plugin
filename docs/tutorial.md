@@ -24,7 +24,7 @@ Open Hyper's config (**Hyper → Preferences**, or `Cmd+,`) and add the plugin
 to `plugins`:
 
 ```json
-"plugins": ["chatcli-plugin"]
+"plugins": ["chatcli-plugin#https://github.com/diillson/chatcli-plugin/releases/latest/download/chatcli-plugin.tgz"]
 ```
 
 Save and restart Hyper. A `◆ chatcli` button appears in the corner of the

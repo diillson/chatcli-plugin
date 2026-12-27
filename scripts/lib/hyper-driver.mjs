@@ -42,28 +42,34 @@ export function agentWrapper(dir, script, extraEnv = {}) {
  *   config  Hyper's `config` object, merged over a plain default
  *   home    HOME for the app and its shells; omit to keep the real one
  *   port    DevTools port; a random one by default
+ *   plugins names for Hyper to install itself, instead of linking this checkout
+ *   keep    reuse what a previous launch left in `work` (an installed plugin)
  */
-export async function launchHyper({work, config = {}, home, port}) {
+export async function launchHyper({work, config = {}, home, port, plugins, keep = false}) {
   const app = findHyper();
   if (!app) {
     throw new Error('Hyper was not found; set HYPER_APP to its executable.');
   }
-  if (!existsSync(join(root, 'dist', 'index.cjs'))) {
+  if (!plugins && !existsSync(join(root, 'dist', 'index.cjs'))) {
     throw new Error('dist/index.cjs is missing: run "npm run build" first.');
   }
   const debugPort = port || 9300 + Math.floor(Math.random() * 500);
 
-  rmSync(work, {recursive: true, force: true});
+  if (!keep) {
+    rmSync(work, {recursive: true, force: true});
+  }
   const configDir = join(work, 'xdg', 'Hyper');
   mkdirSync(join(configDir, 'plugins', 'local'), {recursive: true});
-  symlinkSync(root, join(configDir, 'plugins', 'local', pluginName), 'dir');
+  if (!plugins && !existsSync(join(configDir, 'plugins', 'local', pluginName))) {
+    symlinkSync(root, join(configDir, 'plugins', 'local', pluginName), 'dir');
+  }
   writeFileSync(
     join(configDir, 'hyper.json'),
     JSON.stringify(
       {
         config: {updateChannel: 'stable', fontSize: 12, shellArgs: ['--login'], env: {}, defaultSSHApp: false, ...config},
-        plugins: [],
-        localPlugins: [pluginName],
+        plugins: plugins ?? [],
+        localPlugins: plugins ? [] : [pluginName],
         keymaps: {}
       },
       null,

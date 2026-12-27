@@ -10,7 +10,10 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 test('the version is the same everywhere', () => {
   const pkg = JSON.parse(read('package.json')) as {version: string};
   assert.equal(version, pkg.version);
-  assert.match(read('CHANGELOG.md'), new RegExp(`^## ${pkg.version.replaceAll('.', '\\.')}$`, 'm'));
+  // The release tool writes the heading as a link followed by the date; the
+  // entries written by hand are the bare version.
+  const escaped = pkg.version.replaceAll('.', '\\.');
+  assert.match(read('CHANGELOG.md'), new RegExp(`^## (?:${escaped}|\\[${escaped}\\]\\(\\S+\\) \\(\\d{4}-\\d{2}-\\d{2}\\))$`, 'm'));
 });
 
 test('the documents exist in both languages and show the same screenshots', () => {

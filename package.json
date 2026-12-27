@@ -1,0 +1,49 @@
+{
+  "name": "chatcli-plugin",
+  "version": "0.1.0",
+  "description": "ChatCLI inside the Hyper terminal: command blocks, natural-language commands, error explanations and an agent side panel.",
+  "type": "module",
+  "main": "dist/index.cjs",
+  "license": "Apache-2.0",
+  "keywords": [
+    "hyper",
+    "hyper-plugin",
+    "chatcli",
+    "ai",
+    "terminal",
+    "acp"
+  ],
+  "files": [
+    "dist",
+    "shell",
+    "README.md",
+    "README_PT.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "check": "npm run typecheck && npm test && npm run build",
+    "link": "node scripts/link.mjs",
+    "unlink": "node scripts/link.mjs --remove",
+    "e2e": "node scripts/e2e.mjs",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@xterm/xterm": "5.5.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/diillson/chatcli-plugin.git"
+  },
+  "homepage": "https://github.com/diillson/chatcli-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/diillson/chatcli-plugin/issues"
+  }
+}

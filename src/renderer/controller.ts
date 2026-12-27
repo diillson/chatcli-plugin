@@ -1,0 +1,713 @@
+// State and behavior of the plugin in one renderer (one Hyper window): the
+// agent connection, the panel conversation, the helper session that turns a
+// description into a command, and permission prompts.
+
+import {defaultConfig} from '../shared/config.ts';
+import type {PluginConfig} from '../shared/config.ts';
+import {t} from '../shared/i18n.ts';
+import type {MessageKey} from '../shared/i18n.ts';
+import {CH_TO_MAIN, CH_TO_RENDERER, rpcOff} from '../shared/protocol.ts';
+import type {RpcListener, AgentStatus, RpcErrorShape, RpcLike, ToMain, ToRenderer} from '../shared/protocol.ts';
+
+import {addItem, applyModes, applyUpdate, emptyConversation, extractCommand} from './conversation.ts';
+import type {Conversation} from './conversation.ts';
+
+export interface Rpc extends RpcLike {
+  emit(channel: string, data: unknown): void;
+}
+
+export interface ActiveTerminal {
+  uid: string;
+  cwd: string;
+  shell: string;
+}
+
+export interface TerminalHost {
+  active(): ActiveTerminal | null;
+  /** Types text at the prompt without running it. */
+  paste(uid: string, text: string): void;
+  /** Types text at the prompt and presses Enter. */
+  run(uid: string, text: string): void;
+  focus(): void;
+  platform: string;
+}
+
+export interface Attachment {
+  id: number;
+  label: string;
+  text: string;
+}
+
+export interface PermissionOption {
+  optionId: string;
+  name: string;
+  kind: string;
+}
+
+export interface PermissionPrompt {
+  key: string;
+  title: string;
+  detail: string;
+  options: PermissionOption[];
+}
+
+export interface Toast {
+  uid: string;
+  text: string;
+  tone: 'progress' | 'error';
+}
+
+export interface State {
+  open: boolean;
+  width: number;
+  status: AgentStatus;
+  conversation: Conversation;
+  hasSession: boolean;
+  busy: boolean;
+  permission: PermissionPrompt | null;
+  attachments: Attachment[];
+  toast: Toast | null;
+  askOpen: boolean;
+  /** Bumped to ask the panel to focus its input. */
+  focusToken: number;
+}
+
+interface Pending {
+  resolve: (value: unknown) => void;
+  reject: (error: RpcErrorShape) => void;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+function errorMessage(err: unknown): string {
+  if (isRecord(err) && typeof err.message === 'string') {
+    return err.message;
+  }
+  return String(err);
+}
+
+export function statusText(status: AgentStatus): string {
+  switch (status.state) {
+    case 'starting':
+      return t('status.starting');
+    case 'ready':
+      return t('status.ready', status.agentName ?? 'chatcli', status.agentVersion ?? '').trim();
+    case 'error': {
+      const keys: Record<NonNullable<AgentStatus['code']>, MessageKey> = {
+        'not-found': 'status.notFound',
+        'spawn-failed': 'status.spawnFailed',
+        exited: 'status.exited',
+        'handshake-failed': 'status.handshake'
+      };
+      return t(keys[status.code ?? 'exited'], status.detail ?? '');
+    }
+    default:
+      return t('status.stopped');
+  }
+}
+
+const widthKey = 'chatcli:panel-width';
+const openKey = 'chatcli:panel-open';
+
+export class Controller {
+  private rpc: Rpc | null = null;
+  private host: TerminalHost | null = null;
+  private config: PluginConfig = defaultConfig;
+  private storage: Pick<Storage, 'getItem' | 'setItem'> | null = null;
+  private readonly listeners = new Set<() => void>();
+  private state: State = {
+    open: false,
+    width: defaultConfig.panelWidth,
+    status: {state: 'stopped'},
+    conversation: emptyConversation(),
+    hasSession: false,
+    busy: false,
+    permission: null,
+    attachments: [],
+    toast: null,
+    askOpen: false,
+    focusToken: 0
+  };
+
+  private nextRequest = 1;
+  private readonly pending = new Map<number, Pending>();
+  private readyWaiters: Array<{resolve: () => void; reject: (e: RpcErrorShape) => void}> = [];
+  private sessionId: string | null = null;
+  private sessionPromise: Promise<string> | null = null;
+  private helperId: string | null = null;
+  private helperPromise: Promise<string> | null = null;
+  private helperReply = '';
+  private helperBusy = false;
+  /** Terminal context last sent to the agent, to avoid repeating it. */
+  private contextSent = '';
+  private nextAttachment = 1;
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly onMessage = ((message: ToRenderer) => this.receive(message)) as RpcListener;
+
+  // ---- wiring -------------------------------------------------------------
+
+  connect(rpc: Rpc, host: TerminalHost, storage?: Pick<Storage, 'getItem' | 'setItem'>): void {
+    this.disconnect();
+    this.rpc = rpc;
+    this.host = host;
+    this.storage = storage ?? null;
+    rpc.on(CH_TO_RENDERER, this.onMessage);
+    const width = Number(storage?.getItem(widthKey));
+    this.patch({
+      width: Number.isFinite(width) && width >= 280 ? width : this.config.panelWidth,
+      open: storage?.getItem(openKey) === '1'
+    });
+    this.post({t: 'hello'});
+  }
+
+  disconnect(): void {
+    if (this.rpc) {
+      rpcOff(this.rpc, CH_TO_RENDERER, this.onMessage);
+    }
+    this.rpc = null;
+  }
+
+  setConfig(config: PluginConfig): void {
+    const first = this.config === defaultConfig;
+    this.config = config;
+    if (first && !this.storage?.getItem(widthKey)) {
+      this.patch({width: config.panelWidth});
+    }
+  }
+
+  getConfig(): PluginConfig {
+    return this.config;
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getState = (): State => this.state;
+
+  private patch(partial: Partial<State>): void {
+    this.state = {...this.state, ...partial};
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+
+  private post(message: ToMain): void {
+    this.rpc?.emit(CH_TO_MAIN, message);
+  }
+
+  // ---- messages from the main process --------------------------------------
+
+  private receive(message: ToRenderer): void {
+    switch (message.t) {
+      case 'attached':
+        this.onAttached();
+        break;
+      case 'status':
+        this.onStatus(message.status);
+        break;
+      case 'response': {
+        const waiter = this.pending.get(message.id);
+        if (waiter) {
+          this.pending.delete(message.id);
+          if (message.error) {
+            waiter.reject(message.error);
+          } else {
+            waiter.resolve(message.result);
+          }
+        }
+        break;
+      }
+      case 'update':
+        this.onUpdate(message.params);
+        break;
+      case 'permission':
+        this.onPermission(message.key, message.params);
+        break;
+    }
+  }
+
+  private onStatus(status: AgentStatus): void {
+    const was = this.state.status.state;
+    if (status.state === 'ready') {
+      const waiters = this.readyWaiters;
+      this.readyWaiters = [];
+      this.patch({status});
+      waiters.forEach((w) => w.resolve());
+      this.prepare();
+      return;
+    }
+    if (status.state === 'starting') {
+      this.patch({status});
+      return;
+    }
+    let conversation = this.state.conversation;
+    // A missing ChatCLI is not an incident: the panel shows the setup guide.
+    if (status.state === 'error' && status.code !== 'not-found' && (was === 'ready' || was === 'starting')) {
+      conversation = addItem(conversation, {kind: 'notice', tone: 'error', text: statusText(status)});
+    }
+    this.teardown(status, {conversation});
+  }
+
+  /**
+   * The main-process side was replaced (Hyper reloaded its plugins). The agent
+   * it ran is gone without a word, so whoever is waiting for one asks again.
+   */
+  private onAttached(): void {
+    const waiting = this.readyWaiters;
+    this.readyWaiters = [];
+    if (this.state.status.state !== 'stopped' || this.pending.size > 0) {
+      this.teardown({state: 'stopped'});
+    }
+    this.readyWaiters = waiting;
+    if (waiting.length > 0) {
+      this.post({t: 'start', cwd: this.host?.active()?.cwd || undefined});
+    } else if (this.state.open) {
+      this.ensureAgent().catch(() => {});
+    }
+  }
+
+  /** Forgets everything that referred to the agent process that just ended. */
+  private teardown(status: AgentStatus, extra: Partial<State> = {}): void {
+    const failure: RpcErrorShape = {code: -32000, message: statusText(status)};
+    const waiters = this.readyWaiters;
+    this.readyWaiters = [];
+    const pending = [...this.pending.values()];
+    this.pending.clear();
+    this.sessionId = null;
+    this.sessionPromise = null;
+    this.helperId = null;
+    this.helperPromise = null;
+    this.contextSent = '';
+    this.patch({status, hasSession: false, permission: null, ...extra});
+    waiters.forEach((w) => w.reject(failure));
+    pending.forEach((p) => p.reject(failure));
+  }
+
+  private onUpdate(params: unknown): void {
+    if (!isRecord(params)) {
+      return;
+    }
+    if (params.sessionId === this.helperId && this.helperId !== null) {
+      const update = params.update;
+      if (isRecord(update) && update.sessionUpdate === 'agent_message_chunk' && isRecord(update.content)) {
+        this.helperReply += typeof update.content.text === 'string' ? update.content.text : '';
+      }
+      return;
+    }
+    if (params.sessionId === this.sessionId && this.sessionId !== null) {
+      this.patch({conversation: applyUpdate(this.state.conversation, params.update)});
+    }
+  }
+
+  private onPermission(key: string, params: unknown): void {
+    const record = isRecord(params) ? params : {};
+    if (record.sessionId !== this.sessionId || this.sessionId === null) {
+      // The helper session never runs tools; anything else is not ours.
+      this.post({t: 'permission-reply', key, outcome: {outcome: 'cancelled'}});
+      return;
+    }
+    const toolCall = isRecord(record.toolCall) ? record.toolCall : {};
+    const rawInput = isRecord(toolCall.rawInput) ? toolCall.rawInput : {};
+    const options = Array.isArray(record.options)
+      ? record.options.filter(isRecord).map((o) => ({
+          optionId: String(o.optionId ?? ''),
+          name: String(o.name ?? o.optionId ?? ''),
+          kind: String(o.kind ?? '')
+        }))
+      : [];
+    if (this.state.permission) {
+      this.post({t: 'permission-reply', key: this.state.permission.key, outcome: {outcome: 'cancelled'}});
+    }
+    this.patch({
+      open: true,
+      permission: {
+        key,
+        title: String(toolCall.title ?? ''),
+        detail: typeof rawInput.args === 'string' ? rawInput.args : '',
+        options: options.filter((o) => o.optionId !== '')
+      }
+    });
+  }
+
+  // ---- agent and sessions --------------------------------------------------
+
+  private request(method: string, params: unknown): Promise<unknown> {
+    const id = this.nextRequest++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, {resolve, reject});
+      this.post({t: 'request', id, method, params});
+    });
+  }
+
+  private ensureAgent(): Promise<void> {
+    if (this.state.status.state === 'ready') {
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      this.readyWaiters.push({resolve, reject});
+      if (this.state.status.state !== 'starting') {
+        this.post({t: 'start', cwd: this.host?.active()?.cwd || undefined});
+      }
+    });
+  }
+
+  private async newSession(): Promise<{id: string; modes: unknown}> {
+    await this.ensureAgent();
+    const cwd = this.state.status.cwd ?? '';
+    const result = await this.request('session/new', {cwd, mcpServers: []});
+    if (!isRecord(result) || typeof result.sessionId !== 'string') {
+      throw {code: -32603, message: 'session/new returned no session id'} satisfies RpcErrorShape;
+    }
+    return {id: result.sessionId, modes: result.modes};
+  }
+
+  private ensureSession(): Promise<string> {
+    if (this.sessionId) {
+      return Promise.resolve(this.sessionId);
+    }
+    if (!this.sessionPromise) {
+      const promise = (async () => {
+        const {id, modes} = await this.newSession();
+        // Updates for this session may arrive before the next await returns.
+        this.sessionId = id;
+        let conversation = applyModes(this.state.conversation, modes);
+        const wanted = this.config.defaultMode;
+        if (conversation.mode !== wanted && conversation.modes.some((m) => m.id === wanted)) {
+          await this.request('session/set_mode', {sessionId: id, modeId: wanted});
+          conversation = {...applyModes(this.state.conversation, modes), mode: wanted};
+        } else {
+          conversation = applyModes(this.state.conversation, modes);
+        }
+        this.patch({conversation, hasSession: true});
+        return id;
+      })();
+      this.sessionPromise = promise;
+      promise.then(
+        () => {
+          if (this.sessionPromise === promise) {
+            this.sessionPromise = null;
+          }
+        },
+        () => {
+          if (this.sessionPromise === promise) {
+            this.sessionPromise = null;
+          }
+        }
+      );
+    }
+    return this.sessionPromise;
+  }
+
+  /** The helper session answers one-off requests in chat mode (no tools). */
+  private ensureHelper(): Promise<string> {
+    if (this.helperId) {
+      return Promise.resolve(this.helperId);
+    }
+    if (!this.helperPromise) {
+      const promise = (async () => {
+        const {id} = await this.newSession();
+        await this.request('session/set_mode', {sessionId: id, modeId: 'chat'});
+        this.helperId = id;
+        return id;
+      })();
+      this.helperPromise = promise;
+      const clear = () => {
+        if (this.helperPromise === promise) {
+          this.helperPromise = null;
+        }
+      };
+      promise.then(clear, clear);
+    }
+    return this.helperPromise;
+  }
+
+  // ---- panel ---------------------------------------------------------------
+
+  open(): void {
+    this.storage?.setItem(openKey, '1');
+    this.patch({open: true, focusToken: this.state.focusToken + 1});
+    if (this.state.status.state === 'stopped') {
+      this.ensureAgent().catch(() => {});
+    }
+    this.prepare();
+  }
+
+  /**
+   * Opens the conversation's session as soon as there is a panel to show it
+   * in: the modes and the slash commands come with the session, and the panel
+   * offers both before the first message.
+   */
+  private prepare(): void {
+    if (this.state.open && this.state.status.state === 'ready') {
+      this.ensureSession().catch(() => {});
+    }
+  }
+
+  platform(): string {
+    return this.host?.platform ?? '';
+  }
+
+  /** True when ChatCLI is not installed: the panel offers the setup guide. */
+  needsSetup(): boolean {
+    return this.state.status.state === 'error' && this.state.status.code === 'not-found';
+  }
+
+  /** Looks for ChatCLI again, after the user had a chance to install it. */
+  recheck(): void {
+    if (this.needsSetup()) {
+      this.ensureAgent().catch(() => {});
+    }
+  }
+
+  close(): void {
+    this.storage?.setItem(openKey, '0');
+    this.patch({open: false});
+    this.host?.focus();
+  }
+
+  toggle(): void {
+    if (this.state.open) {
+      this.close();
+    } else {
+      this.open();
+    }
+  }
+
+  /** Called once the panel is on screen after a reload that left it open. */
+  resume(): void {
+    if (this.state.open && this.state.status.state === 'stopped') {
+      this.ensureAgent().catch(() => {});
+    }
+  }
+
+  setWidth(width: number, persist: boolean): void {
+    const clamped = Math.round(Math.min(1200, Math.max(280, width)));
+    if (persist) {
+      this.storage?.setItem(widthKey, String(clamped));
+    }
+    if (clamped !== this.state.width) {
+      this.patch({width: clamped});
+    }
+  }
+
+  private notice(text: string, tone: 'info' | 'error'): void {
+    this.patch({conversation: addItem(this.state.conversation, {kind: 'notice', tone, text})});
+  }
+
+  private terminalContext(): string {
+    const active = this.host?.active();
+    if (!active) {
+      return '';
+    }
+    const lines = [`Platform: ${this.host?.platform ?? ''}`];
+    if (active.shell) {
+      lines.push(`Shell: ${active.shell}`);
+    }
+    if (active.cwd) {
+      lines.push(`Current directory of the user's terminal: ${active.cwd}`);
+      const agentCwd = this.state.status.cwd;
+      if (agentCwd && agentCwd !== active.cwd) {
+        lines.push(`Your own working directory is ${agentCwd}: use absolute paths under the terminal's directory.`);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  async send(text: string): Promise<void> {
+    const trimmed = text.trim();
+    if (trimmed === '') {
+      return;
+    }
+    if (this.state.busy) {
+      this.notice(t('err.busy'), 'info');
+      return;
+    }
+    const attachments = this.state.attachments;
+    this.patch({
+      busy: true,
+      attachments: [],
+      conversation: addItem(this.state.conversation, {
+        kind: 'user',
+        text: trimmed,
+        attachments: attachments.map((a) => a.label)
+      })
+    });
+    try {
+      const sessionId = await this.ensureSession();
+      const prompt: unknown[] = [];
+      // A slash command must be the first thing the agent reads.
+      const isCommand = trimmed.startsWith('/');
+      const context = this.terminalContext();
+      if (!isCommand && context !== '' && context !== this.contextSent) {
+        this.contextSent = context;
+        prompt.push({type: 'resource', resource: {uri: 'terminal://context', mimeType: 'text/plain', text: context}});
+      }
+      if (!isCommand) {
+        for (const attachment of attachments) {
+          prompt.push({
+            type: 'resource',
+            resource: {uri: `terminal://${attachment.label}`, mimeType: 'text/plain', text: attachment.text}
+          });
+        }
+      }
+      prompt.push({type: 'text', text: trimmed});
+      const result = await this.request('session/prompt', {sessionId, prompt});
+      if (isRecord(result) && result.stopReason === 'cancelled') {
+        this.notice(t('panel.cancelled'), 'info');
+      }
+    } catch (err) {
+      // A dead agent already reported itself through the status notice.
+      if (this.state.status.state === 'ready') {
+        this.notice(errorMessage(err), 'error');
+      }
+    } finally {
+      this.patch({busy: false, permission: null});
+    }
+  }
+
+  cancel(): void {
+    if (this.state.permission) {
+      this.replyPermission(null);
+    }
+    if (this.state.busy && this.sessionId) {
+      this.post({t: 'notify', method: 'session/cancel', params: {sessionId: this.sessionId}});
+    }
+  }
+
+  /** Starts over: a fresh agent process in the active terminal's directory. */
+  newChat(): void {
+    this.teardown(
+      {state: 'starting'},
+      {conversation: emptyConversation(), attachments: [], focusToken: this.state.focusToken + 1}
+    );
+    this.readyWaiters.push({resolve: () => {}, reject: () => {}});
+    this.post({t: 'start', cwd: this.host?.active()?.cwd || undefined, restart: true});
+  }
+
+  async setMode(modeId: string): Promise<void> {
+    if (modeId === this.state.conversation.mode || this.state.busy) {
+      return;
+    }
+    try {
+      const sessionId = await this.ensureSession();
+      await this.request('session/set_mode', {sessionId, modeId});
+      this.patch({conversation: {...this.state.conversation, mode: modeId}});
+    } catch (err) {
+      if (this.state.status.state === 'ready') {
+        this.notice(errorMessage(err), 'error');
+      }
+    }
+  }
+
+  replyPermission(optionId: string | null): void {
+    const prompt = this.state.permission;
+    if (!prompt) {
+      return;
+    }
+    this.post({
+      t: 'permission-reply',
+      key: prompt.key,
+      outcome: optionId === null ? {outcome: 'cancelled'} : {outcome: 'selected', optionId}
+    });
+    this.patch({permission: null});
+  }
+
+  attach(label: string, text: string): void {
+    const attachment = {id: this.nextAttachment++, label, text};
+    this.patch({
+      open: true,
+      attachments: [...this.state.attachments, attachment].slice(-6),
+      focusToken: this.state.focusToken + 1
+    });
+    this.storage?.setItem(openKey, '1');
+  }
+
+  detach(id: number): void {
+    this.patch({attachments: this.state.attachments.filter((a) => a.id !== id)});
+  }
+
+  /** Sends a finished command and its output to the conversation. */
+  askAboutBlock(label: string, text: string, intent: 'explain' | 'fix', failed: boolean): void {
+    this.attach(label, text);
+    const key: MessageKey = intent === 'fix' ? 'prompt.fix' : failed ? 'prompt.explainFailed' : 'prompt.explain';
+    void this.send(t(key));
+  }
+
+  // ---- command from a description -------------------------------------------
+
+  setAskOpen(open: boolean): void {
+    this.patch({askOpen: open});
+    if (!open) {
+      this.host?.focus();
+    }
+  }
+
+  private showToast(toast: Toast | null, autoHideMs?: number): void {
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    this.patch({toast});
+    if (toast && autoHideMs) {
+      this.toastTimer = setTimeout(() => this.patch({toast: null}), autoHideMs);
+    }
+  }
+
+  dismissToast(): void {
+    this.showToast(null);
+  }
+
+  /** A short error message over the terminal. */
+  flash(text: string): void {
+    this.showToast({uid: '', text, tone: 'error'}, 4000);
+  }
+
+  /** The description box: a command for the active terminal. */
+  submitDescription(description: string): void {
+    const active = this.host?.active();
+    if (active) {
+      void this.generateCommand(active.uid, description);
+    }
+  }
+
+  async generateCommand(uid: string, description: string): Promise<void> {
+    const request = description.trim();
+    if (request === '' || this.helperBusy) {
+      return;
+    }
+    this.helperBusy = true;
+    this.showToast({uid, text: t('nl.generating'), tone: 'progress'});
+    try {
+      const sessionId = await this.ensureHelper();
+      const active = this.host?.active();
+      const shell = active?.uid === uid && active.shell ? active.shell : 'sh';
+      const cwd = active?.uid === uid ? active.cwd : '';
+      this.helperReply = '';
+      const instruction = [
+        'You translate a request into one shell command.',
+        `Target: ${shell} on ${this.host?.platform ?? 'unix'}${cwd ? `, current directory ${cwd}` : ''}.`,
+        'Answer with the command alone: no explanation, no code fence, no comments.',
+        'If several steps are needed, join them into one line with && or pipes.',
+        'This request is independent of any earlier one.',
+        '',
+        `Request: ${request}`
+      ].join('\n');
+      await this.request('session/prompt', {sessionId, prompt: [{type: 'text', text: instruction}]});
+      const command = extractCommand(this.helperReply);
+      if (command === '') {
+        this.showToast({uid, text: t('nl.empty'), tone: 'error'}, 6000);
+        return;
+      }
+      this.showToast(null);
+      this.host?.paste(uid, command);
+    } catch (err) {
+      this.showToast({uid, text: t('nl.failed', errorMessage(err)), tone: 'error'}, 8000);
+    } finally {
+      this.helperBusy = false;
+    }
+  }
+}
+
+export const controller = new Controller();

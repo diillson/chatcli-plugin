@@ -1,0 +1,199 @@
+# Tutorial: ChatCLI inside Hyper
+
+> Em português: [tutorial.pt.md](tutorial.pt.md)
+
+Ten minutes, from installing the plugin to having the agent fix a failed
+command and change code for you. Keys are shown for macOS; on Linux and
+Windows use `Alt` where it says `Cmd`.
+
+- [1. Install](#1-install)
+- [2. Set up ChatCLI from the terminal](#2-set-up-chatcli-from-the-terminal)
+- [3. Command blocks](#3-command-blocks)
+- [4. A command from a description](#4-a-command-from-a-description)
+- [5. Fix a command that failed](#5-fix-a-command-that-failed)
+- [6. Give the agent a task](#6-give-the-agent-a-task)
+- [7. Slash commands and modes](#7-slash-commands-and-modes)
+- [8. Attach a command to your next message](#8-attach-a-command-to-your-next-message)
+- [9. Everything from the keyboard](#9-everything-from-the-keyboard)
+- [10. Settings](#10-settings)
+- [When something does not work](#when-something-does-not-work)
+
+## 1. Install
+
+Open Hyper's config (**Hyper → Preferences**, or `Cmd+,`) and add the plugin
+to `plugins`:
+
+```json
+"plugins": ["chatcli-plugin"]
+```
+
+Save and restart Hyper. A `◆ chatcli` button appears in the corner of the
+window, and a **ChatCLI** menu in the menu bar.
+
+## 2. Set up ChatCLI from the terminal
+
+The plugin is the window; [ChatCLI](https://github.com/diillson/chatcli) is
+the agent behind it. If it is already installed and configured, skip to the
+next step.
+
+If it is not, open the panel (`Cmd+Shift+L` or the `◆ chatcli` button). It
+shows a guide with the two steps, and every command has a **Run** button that
+executes it in the terminal on the left:
+
+![The setup guide in the panel](img/en/setup.png)
+
+1. **Install.** Run the Homebrew or the Go command. The panel connects on its
+   own as soon as the install finishes; **Check again** does it by hand.
+2. **Pick a model.** Run `chatcli` once and sign in with
+   `/auth login <provider>`, or export `LLM_PROVIDER` and an API key in your
+   shell profile. Any provider ChatCLI supports works here.
+
+## 3. Command blocks
+
+Use the terminal as always. Every command you run becomes a block: a bar on
+the left, green or red, and a label on the right with the exit code and how
+long it took.
+
+Move the mouse over the label and the actions appear:
+
+![Blocks with the actions of a failed command](img/en/blocks.png)
+
+| Action | What it does |
+| --- | --- |
+| **Explain** | Sends the command and its output to the agent and asks what happened |
+| **Fix** | Only on failed commands: asks for the corrected command |
+| **Attach** | Hangs the command and its output on your next message, without sending anything yet |
+| **Copy output** | Copies what the command printed |
+
+Blocks need zsh or bash. Nothing is written to your `.zshrc` or `.bashrc`.
+
+## 4. A command from a description
+
+At the prompt, type `# ` followed by what you want, in your own words:
+
+![A description typed at the prompt](img/en/describe.png)
+
+Press Enter. The line is not executed. A moment later the command is typed at
+the prompt for you:
+
+![The generated command waiting at the prompt](img/en/command.png)
+
+Read it, change it if you want, and press Enter to run it — or `Ctrl+U` to
+throw it away. Nothing runs without you.
+
+In a shell without this (PowerShell, fish), or when you prefer a box, press
+`Cmd+Shift+K`:
+
+![The description box](img/en/ask.png)
+
+## 5. Fix a command that failed
+
+`./deploy.sh staging` failed above. Move the mouse over its label and click
+**Fix** (or press `Cmd+Shift+X` for the last command). The panel opens with
+the command attached and the answer:
+
+![The agent explains the failure and proposes the fix](img/en/fix.png)
+
+Code blocks in an answer have three buttons:
+
+- **Copy** copies the code.
+- **Insert** types it at the prompt, for you to review.
+- **Run** executes it in the terminal.
+
+## 6. Give the agent a task
+
+The panel is the full ChatCLI agent, working in the directory of your
+terminal. Ask for something that takes several steps:
+
+![The agent works and asks for permission](img/en/permission.png)
+
+You follow what it does as it happens: what it is thinking, the files it reads
+and edits, and the plan. When it wants to do something sensitive, such as
+running a command, it stops and asks. **Allow once** lets this one through,
+**Always allow** stops asking for this kind of action, **Reject** refuses it.
+
+When it finishes, it reports what changed:
+
+![The result of the task](img/en/result.png)
+
+`Esc` stops a request that is running. The `+` at the top starts a new
+conversation in the current directory of the terminal.
+
+## 7. Slash commands and modes
+
+Type `/` in the panel to see ChatCLI's commands; keep typing to filter, and
+press `Tab` or `Enter` to complete:
+
+![Slash commands in the panel](img/en/slash.png)
+
+They are the same commands as in ChatCLI itself: `/switch` and `/model` to
+change provider and model, `/session` to save and load conversations, `/cost`,
+`/compact`, and the rest.
+
+The selector at the top of the panel changes the mode:
+
+- **Coder** is the autonomous engineering loop: it reads, edits and runs.
+- **Chat** is a conversation, with no tools.
+- **Agent** goes step by step.
+
+## 8. Attach a command to your next message
+
+To ask your own question about a command, attach it first: **Attach** on its
+label, or `Cmd+Shift+A` for the last one. It shows up above the message box:
+
+![A command attached to the next message](img/en/attach.png)
+
+Write the question and send. The command and its output go along. The `×`
+removes an attachment.
+
+## 9. Everything from the keyboard
+
+| Action | macOS | Linux and Windows |
+| --- | --- | --- |
+| Open or close the panel | `Cmd+Shift+L` | `Alt+Shift+L` |
+| Command from a description | `Cmd+Shift+K` | `Alt+Shift+K` |
+| Explain the last command | `Cmd+Shift+E` | `Alt+Shift+E` |
+| Fix the last command | `Cmd+Shift+X` | `Alt+Shift+X` |
+| Attach the last command | `Cmd+Shift+A` | `Alt+Shift+A` |
+
+In the panel: `Enter` sends, `Shift+Enter` breaks the line, `Esc` stops or
+closes. The same actions, plus **Copy Output of Last Command** and **New
+Conversation**, are in the **ChatCLI** menu.
+
+To change a key, add it to `keymaps` in `hyper.json`:
+
+```json
+"keymaps": {
+  "chatcli:toggle-panel": "ctrl+alt+c"
+}
+```
+
+## 10. Settings
+
+Under `config.chatcli` in `hyper.json`. All optional:
+
+```json
+"config": {
+  "chatcli": {
+    "defaultMode": "chat",
+    "nlPrefix": "# ",
+    "panelWidth": 480,
+    "locale": "en"
+  }
+}
+```
+
+The [README](../README.md#settings) has the full list. The panel's width can
+also be changed by dragging its left edge.
+
+## When something does not work
+
+- **The panel shows the setup guide but ChatCLI is installed.** It is not on
+  the `PATH` of your login shell. Set its full path in `chatcli.binary`.
+- **The agent answers with an authentication error.** ChatCLI has no provider
+  configured: run `chatcli` in the terminal and sign in.
+- **No bars or labels on commands.** Blocks need zsh or bash, started without
+  custom `shellArgs`. Inside `ssh` or `tmux` they are not tracked.
+- **`# ` does nothing in bash.** It needs bash 4 or newer; macOS ships 3.2.
+  Use `Cmd+Shift+K`.
+- **A change I made to the plugin does not show up.** Restart Hyper.

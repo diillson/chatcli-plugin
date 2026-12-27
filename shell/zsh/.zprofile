@@ -1,0 +1,8 @@
+# chatcli-plugin: see .zshenv.
+if [[ -f ${CHATCLI_HYPER_USER_ZDOTDIR:-$HOME}/.zprofile ]]; then
+  CHATCLI_HYPER_ZDOTDIR=$ZDOTDIR
+  ZDOTDIR=${CHATCLI_HYPER_USER_ZDOTDIR:-$HOME}
+  . "$ZDOTDIR/.zprofile"
+  ZDOTDIR=$CHATCLI_HYPER_ZDOTDIR
+  unset CHATCLI_HYPER_ZDOTDIR
+fi

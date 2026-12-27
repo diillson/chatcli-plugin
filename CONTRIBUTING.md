@@ -46,5 +46,16 @@ would have caught it.
 
 ## Releases
 
-Maintainers bump `version` in `package.json` and `src/version.ts`, update
-`CHANGELOG.md`, and push a tag `vX.Y.Z`. The release workflow does the rest.
+Nobody tags by hand. On every push to `main`,
+[release-please](https://github.com/googleapis/release-please) keeps a
+*release pull request* open with the next version and the changelog, worked
+out from the Conventional Commit titles since the last release. Merging it
+creates the tag and the GitHub release; the Release workflow then attaches
+the package tarball and publishes the package to npm.
+
+Pull request titles are checked for that reason: one type (`feat`, `fix`,
+`docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`), an optional
+scope, and what changed.
+
+If a step fails after the release exists, run the Release workflow by hand
+with the tag: it finishes what is missing.

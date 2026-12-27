@@ -168,7 +168,28 @@ export async function launchHyper({work, config = {}, home, port, plugins, keep 
   await send('Runtime.enable');
   await send('Page.enable');
 
-  const q = (s) => JSON.stringify(s);
+  /**
+   * Runs a function in the page with the given values as its arguments. The
+   * values travel as data, so no text from the caller is ever read as code.
+   */
+  const call = async (fn, ...args) => {
+    const {result: page} = await send('Runtime.evaluate', {expression: 'globalThis'});
+    try {
+      const {result, exceptionDetails} = await send('Runtime.callFunctionOn', {
+        objectId: page.objectId,
+        functionDeclaration: fn.toString(),
+        arguments: args.map((value) => ({value})),
+        awaitPromise: true,
+        returnByValue: true
+      });
+      if (exceptionDetails) {
+        throw new Error(`page error: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
+      }
+      return result.value;
+    } finally {
+      await send('Runtime.releaseObject', {objectId: page.objectId}).catch(() => {});
+    }
+  };
   const key = async (name, code, keyCode, modifiers = 0) => {
     const event = {key: name, code, windowsVirtualKeyCode: keyCode, modifiers};
     await send('Input.dispatchKeyEvent', {type: modifiers ? 'rawKeyDown' : 'keyDown', ...event});
@@ -198,17 +219,30 @@ export async function launchHyper({work, config = {}, home, port, plugins, keep 
     },
     // ---- acting like the user ----
     typeInTerminal: (text) =>
-      evaluate(`window.rpc.emit('data', {uid: window.store.getState().sessions.activeUid, data: ${q(text)}})`),
+      call((data) => window.rpc.emit('data', {uid: window.store.getState().sessions.activeUid, data}), text),
     focusTerminal: () => evaluate(`window.focusActiveTerm && window.focusActiveTerm()`),
-    count: (selector) => evaluate(`document.querySelectorAll(${q(selector)}).length`),
-    text: (selector) => evaluate(`[...document.querySelectorAll(${q(selector)})].map((e) => e.textContent).join('\\n')`),
+    count: (selector) => call((sel) => document.querySelectorAll(sel).length, selector),
+    text: (selector) => call((sel) => [...document.querySelectorAll(sel)].map((e) => e.textContent).join('\n'), selector),
     click: (selector, index = -1) =>
-      evaluate(
-        `(() => { const all = [...document.querySelectorAll(${q(selector)})]; const el = all.at(${index}); if (!el) throw new Error('nothing matches ' + ${q(selector)}); el.click(); })()`
+      call(
+        (sel, at) => {
+          const el = [...document.querySelectorAll(sel)].at(at);
+          if (!el) throw new Error('nothing matches ' + sel);
+          el.click();
+        },
+        selector,
+        index
       ),
     chipButton: (label, index = -1) =>
-      evaluate(
-        `(() => { const chip = [...document.querySelectorAll('.chatcli-chip')].at(${index}); const b = chip && [...chip.querySelectorAll('button')].find((x) => x.textContent === ${q(label)}); if (!b) throw new Error('no chip button ' + ${q(label)}); b.click(); })()`
+      call(
+        (text, at) => {
+          const chip = [...document.querySelectorAll('.chatcli-chip')].at(at);
+          const button = chip && [...chip.querySelectorAll('button')].find((x) => x.textContent === text);
+          if (!button) throw new Error('no chip button ' + text);
+          button.click();
+        },
+        label,
+        index
       ),
     /** Types into the panel's composer without sending. */
     compose: async (prompt) => {

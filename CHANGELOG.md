@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1
+
+- bash: prompt hooks added by other startup scripts (systemd's shell
+  integration on Linux, for one) are no longer taken for commands.
+- Windows: ChatCLI is found through `Path` in any case and in Go's bin
+  directory.
+- Published to npm: `"plugins": ["chatcli-plugin"]` installs it.
+
 ## 0.1.0
 
 First release.

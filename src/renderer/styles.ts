@@ -1,18 +1,19 @@
 // One stylesheet for everything the plugin draws. The look follows ChatCLI's
-// browser pages: deep-space ground, glass panels, orange brand mark.
+// logo: a dark ground and its teal-to-blue prompt as the brand mark.
 
 export const css = `
 :root {
-  --cc-ground: #05050C;
-  --cc-panel: #0E0D1A;
-  --cc-raised: #16142A;
-  --cc-border: #2A2745;
-  --cc-text: #E6E3F7;
-  --cc-dim: #9792B8;
-  --cc-brand: #FF8A3D;
+  --cc-ground: #070B10;
+  --cc-panel: #0C1219;
+  --cc-raised: #131C25;
+  --cc-border: #1D2B35;
+  --cc-text: #E6EDF3;
+  --cc-dim: #8A9BA8;
+  --cc-brand: #2DD4BF;
+  --cc-brand-2: #0EA5E9;
   --cc-ok: #4ADE80;
   --cc-fail: #FF6B6B;
-  --cc-info: #7AA2FF;
+  --cc-info: #7CC8FA;
 }
 
 /* ---- command blocks in the terminal ---- */
@@ -64,7 +65,15 @@ export const css = `
   -webkit-app-region: no-drag;
 }
 .chatcli-root button { font: inherit; color: inherit; cursor: pointer; }
-.chatcli-mark { color: var(--cc-brand); text-shadow: 0 0 10px color-mix(in srgb, var(--cc-brand) 60%, transparent); }
+/* The brand mark: ChatCLI's prompt, drawn with a mask so it takes the gradient. */
+.chatcli-mark {
+  display: inline-block; flex: none;
+  width: 1.05em; height: 1.05em; margin-right: .4em; vertical-align: -.16em;
+  background: linear-gradient(135deg, #5EEAD4, var(--cc-brand-2));
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5.5 11.5 12 4 18.5'/%3E%3Cpath d='M13.5 18.5h6.5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5.5 11.5 12 4 18.5'/%3E%3Cpath d='M13.5 18.5h6.5'/%3E%3C/svg%3E") center / contain no-repeat;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--cc-brand) 55%, transparent));
+}
 .chatcli-label {
   font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--cc-dim);
 }

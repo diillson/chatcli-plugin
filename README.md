@@ -1,6 +1,7 @@
 # chatcli-plugin
 
-[ChatCLI](https://chatcli.ai) inside the [Hyper](https://github.com/quine-global/hyper) terminal.
+[ChatCLI](https://github.com/diillson/chatcli) inside your terminal: built into
+[Chatty](https://github.com/diillson/chatty), and installable in [Hyper](https://github.com/quine-global/hyper).
 
 > Leia em português: [README_PT.md](README_PT.md)
 
@@ -31,14 +32,23 @@ Interface in English and Brazilian Portuguese, following the system language.
 
 ## Requirements
 
-- Hyper 4 (the [quine-global fork](https://github.com/quine-global/hyper) is the
-  maintained one) on macOS, Linux or Windows
+- [Chatty](https://github.com/diillson/chatty), which ships with the plugin, or
+  Hyper 4 (the [quine-global fork](https://github.com/quine-global/hyper) is the
+  maintained one), on macOS, Linux or Windows
 - ChatCLI 1.247 or newer. If it is not installed, the panel shows a setup
   guide with the commands to install and configure it from the terminal
 - zsh or bash for command blocks and `# ` requests (the panel and
   `Cmd+Shift+K` work with any shell, PowerShell and fish included)
 
 ## Install
+
+### Chatty
+
+Nothing to install: [Chatty](https://github.com/diillson/chatty/releases/latest)
+is the terminal made for ChatCLI and has this plugin built in. Its config file
+is `chatty.json` (Chatty → Preferences), where the settings below go.
+
+### Hyper
 
 Add the plugin to `plugins` in Hyper's `hyper.json` (Hyper → Preferences) and
 restart Hyper:
@@ -88,7 +98,7 @@ so that its config exists.
 | Copy the output of the last command | menu only | menu only |
 
 The same actions are in the **ChatCLI** menu. To change a key, set it under
-`keymaps` in `hyper.json`, for example `"chatcli:toggle-panel": "ctrl+alt+c"`.
+`keymaps` in the terminal's config file (`chatty.json` or `hyper.json`), for example `"chatcli:toggle-panel": "ctrl+alt+c"`.
 The commands are `chatcli:toggle-panel`, `chatcli:ask-command`,
 `chatcli:explain-last`, `chatcli:fix-last`, `chatcli:attach-last`,
 `chatcli:copy-last-output` and `chatcli:new-chat`.
@@ -98,7 +108,7 @@ request or closes the panel, `/` lists commands.
 
 ## Settings
 
-Under `config.chatcli` in `hyper.json`. Every key is optional.
+Under `config.chatcli` in `chatty.json` or `hyper.json`. Every key is optional.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -117,7 +127,7 @@ Under `config.chatcli` in `hyper.json`. Every key is optional.
 **Agent.** Each window starts `chatcli acp` on first use and talks to it over
 the Agent Client Protocol (JSON-RPC on stdin/stdout). The process runs with the
 environment of your login shell, so it sees the same `PATH` and API keys as a
-terminal session even when Hyper was opened from the Dock. It starts in the
+terminal session even when the terminal was opened from the Dock. It starts in the
 directory of the active terminal; *New conversation* restarts it in the current
 one.
 
@@ -155,7 +165,7 @@ npm run e2e       # drives a real Hyper with a throwaway config and a scripted a
 ```
 
 `npm run e2e` opens a Hyper window for about half a minute and writes
-screenshots to `.e2e/shots`. `HYPER_APP`, `E2E_SHELL`, `E2E_REAL_HOME` and
+screenshots to `.e2e/shots`. `TERMINAL_APP` (Chatty's or Hyper's executable), `E2E_BUILTIN`, `E2E_SHELL`, `E2E_REAL_HOME` and
 `E2E_BINARY` are described at the top of `scripts/e2e.mjs`.
 
 ## License

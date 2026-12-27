@@ -4,17 +4,19 @@
 
 import {spawn} from 'node:child_process';
 import {chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
-import {dirname, join, resolve} from 'node:path';
+import {basename, dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const pluginName = 'chatcli-plugin';
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** The Hyper executable: HYPER_APP, or the usual install locations. */
+/** The terminal's executable: TERMINAL_APP (or HYPER_APP), or the usual install locations. */
 export function findHyper() {
   const candidates = [
+    process.env.TERMINAL_APP,
     process.env.HYPER_APP,
+    '/Applications/Chatty.app/Contents/MacOS/Chatty',
     '/Applications/Hyper Quine.app/Contents/MacOS/Hyper',
     '/Applications/Hyper.app/Contents/MacOS/Hyper',
     '/opt/Hyper/hyper',
@@ -44,13 +46,17 @@ export function agentWrapper(dir, script, extraEnv = {}) {
  *   port    DevTools port; a random one by default
  *   plugins names for Hyper to install itself, instead of linking this checkout
  *   keep    reuse what a previous launch left in `work` (an installed plugin)
+ *   builtin use the plugin the terminal ships with (Chatty), not this checkout
  */
-export async function launchHyper({work, config = {}, home, port, plugins, keep = false}) {
+export async function launchHyper({work, config = {}, home, port, plugins, keep = false, builtin = false}) {
   const app = findHyper();
   if (!app) {
-    throw new Error('Hyper was not found; set HYPER_APP to its executable.');
+    throw new Error('No terminal was found; set TERMINAL_APP to its executable.');
   }
-  if (!plugins && !existsSync(join(root, 'dist', 'index.cjs'))) {
+  // Chatty keeps its config under its own name.
+  const chatty = /chatty/i.test(basename(app));
+  const linked = !plugins && !builtin;
+  if (linked && !existsSync(join(root, 'dist', 'index.cjs'))) {
     throw new Error('dist/index.cjs is missing: run "npm run build" first.');
   }
   const debugPort = port || 9300 + Math.floor(Math.random() * 500);
@@ -58,18 +64,18 @@ export async function launchHyper({work, config = {}, home, port, plugins, keep 
   if (!keep) {
     rmSync(work, {recursive: true, force: true});
   }
-  const configDir = join(work, 'xdg', 'Hyper');
+  const configDir = join(work, 'xdg', chatty ? 'Chatty' : 'Hyper');
   mkdirSync(join(configDir, 'plugins', 'local'), {recursive: true});
-  if (!plugins && !existsSync(join(configDir, 'plugins', 'local', pluginName))) {
+  if (linked && !existsSync(join(configDir, 'plugins', 'local', pluginName))) {
     symlinkSync(root, join(configDir, 'plugins', 'local', pluginName), 'dir');
   }
   writeFileSync(
-    join(configDir, 'hyper.json'),
+    join(configDir, chatty ? 'chatty.json' : 'hyper.json'),
     JSON.stringify(
       {
         config: {updateChannel: 'stable', fontSize: 12, shellArgs: ['--login'], env: {}, defaultSSHApp: false, ...config},
         plugins: plugins ?? [],
-        localPlugins: plugins ? [] : [pluginName],
+        localPlugins: linked ? [pluginName] : [],
         keymaps: {}
       },
       null,

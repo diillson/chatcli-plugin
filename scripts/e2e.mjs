@@ -93,6 +93,8 @@ async function run() {
     work,
     home,
     port: Number(process.env.E2E_PORT) || undefined,
+    // E2E_BUILTIN=1 with TERMINAL_APP set to Chatty: the plugin Chatty ships with.
+    builtin: process.env.E2E_BUILTIN === '1',
     config: {shell, chatcli: {binary: process.env.E2E_BINARY ?? fakeBinary, locale: 'en', panelWidth: 400}}
   });
   ({send, evaluate, until, typeInTerminal, count, text, click, chipButton, idle} = hyper);

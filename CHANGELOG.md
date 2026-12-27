@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+- New look, following ChatCLI's logo: its teal-to-blue prompt is the brand
+  mark (button, panel header) in place of the orange diamond, on a matching
+  dark palette.
+- [Chatty](https://github.com/diillson/chatty), the terminal made for ChatCLI,
+  ships with this plugin; the docs and the tutorial screenshots now show it.
+- The "ChatCLI was not found" message no longer names one terminal.
+
 ## 0.1.1
 
 - bash: prompt hooks added by other startup scripts (systemd's shell

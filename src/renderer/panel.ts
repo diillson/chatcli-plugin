@@ -74,7 +74,7 @@ function ItemView(props: {item: Item; actions: MarkdownActions}): ReactNS.ReactE
                 key: i,
                 className: entry.status === 'completed' ? 'chatcli-done' : entry.status === 'in_progress' ? 'chatcli-doing' : ''
               },
-              h('span', null, entry.status === 'completed' ? '✓' : entry.status === 'in_progress' ? '◆' : '○'),
+              h('span', null, entry.status === 'completed' ? '✓' : entry.status === 'in_progress' ? '●' : '○'),
               h('span', null, entry.content)
             )
           )
@@ -283,7 +283,7 @@ function EmptyState(props: {prefix: string}) {
   return h(
     'div',
     {className: 'chatcli-empty'},
-    h('h3', null, h('span', {className: 'chatcli-mark'}, '◆ '), t('panel.empty.title')),
+    h('h3', null, h('span', {className: 'chatcli-mark'}), t('panel.empty.title')),
     h(
       'ul',
       null,
@@ -304,7 +304,7 @@ function SetupGuide(props: {actions: MarkdownActions}) {
   return h(
     'div',
     {className: 'chatcli-item chatcli-setup', ref},
-    h('h3', null, h('span', {className: 'chatcli-mark'}, '◆ '), t('setup.title')),
+    h('h3', null, h('span', {className: 'chatcli-mark'}), t('setup.title')),
     h(Markdown as never, {text: setupGuide(controller.platform()), actions: props.actions}),
     h('button', {type: 'button', className: 'chatcli-btn', onClick: () => controller.recheck()}, t('setup.check'))
   );
@@ -388,7 +388,7 @@ function Panel(props: {state: State; layout: Layout; width: number; actions: Mar
     h(
       'div',
       {className: 'chatcli-head'},
-      h('span', {className: 'chatcli-mark'}, '◆'),
+      h('span', {className: 'chatcli-mark'}),
       h('span', {className: 'chatcli-head-title'}, t('panel.title')),
       h('span', {className: `chatcli-dot ${dot}`}),
       h('span', {className: 'chatcli-status', title: statusText(status)}, isError ? '' : statusText(status)),
@@ -456,7 +456,7 @@ function AskBox() {
     h(
       'div',
       {className: 'chatcli-ask'},
-      h('span', {className: 'chatcli-label'}, h('span', {className: 'chatcli-mark'}, '◆ '), t('nl.title')),
+      h('span', {className: 'chatcli-label'}, h('span', {className: 'chatcli-mark'}), t('nl.title')),
       h('input', {
         ref,
         value: text,
@@ -599,7 +599,7 @@ export function Overlay(props: {actions: MarkdownActions}) {
             style: {right: layout.right + 14, bottom: layout.bottom + 14},
             onClick: () => controller.open()
           },
-          h('span', {className: 'chatcli-mark'}, '◆'),
+          h('span', {className: 'chatcli-mark'}),
           'chatcli'
         )
       : null,

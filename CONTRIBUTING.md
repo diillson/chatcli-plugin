@@ -26,9 +26,10 @@ Restart Hyper after each rebuild.
 - `npm test` runs the unit tests: the protocol, the block tracker, the
   markdown renderer, the bridge and the controller against a scripted agent,
   and the shell hooks in real zsh and bash.
-- `npm run e2e` starts a real Hyper with a throwaway config and drives it
-  through the DevTools protocol. It needs Hyper installed (`HYPER_APP` points
-  to another executable).
+- `npm run e2e` starts a real terminal (Chatty or Hyper) with a throwaway
+  config and drives it through the DevTools protocol. It finds an installed
+  one; `TERMINAL_APP` points to another executable, and `E2E_BUILTIN=1` tests
+  the plugin Chatty ships with instead of your checkout.
 - `node scripts/tutorial-shots.mjs` regenerates the tutorial screenshots.
 
 A change in behavior comes with a test. A bug fix comes with the test that

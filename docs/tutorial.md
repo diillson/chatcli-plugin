@@ -1,4 +1,4 @@
-# Tutorial: ChatCLI inside Hyper
+# Tutorial: ChatCLI in your terminal
 
 > Em português: [tutorial.pt.md](tutorial.pt.md)
 
@@ -20,14 +20,19 @@ Windows use `Alt` where it says `Cmd`.
 
 ## 1. Install
 
-Open Hyper's config (**Hyper → Preferences**, or `Cmd+,`) and add the plugin
+**Using [Chatty](https://github.com/diillson/chatty)?** The plugin is built in:
+install Chatty, open it and go to step 2.
+
+**Using Hyper?** Open Hyper's config (**Hyper → Preferences**, or `Cmd+,`) and add the plugin
 to `plugins`:
 
 ```json
 "plugins": ["chatcli-plugin"]
 ```
 
-Save and restart Hyper. A `◆ chatcli` button appears in the corner of the
+Save and restart Hyper.
+
+Either way, a `chatcli` button appears in the corner of the
 window, and a **ChatCLI** menu in the menu bar.
 
 ## 2. Set up ChatCLI from the terminal
@@ -36,7 +41,7 @@ The plugin is the window; [ChatCLI](https://github.com/diillson/chatcli) is
 the agent behind it. If it is already installed and configured, skip to the
 next step.
 
-If it is not, open the panel (`Cmd+Shift+L` or the `◆ chatcli` button). It
+If it is not, open the panel (`Cmd+Shift+L` or the `chatcli` button). It
 shows a guide with the two steps, and every command has a **Run** button that
 executes it in the terminal on the left:
 
@@ -160,7 +165,7 @@ In the panel: `Enter` sends, `Shift+Enter` breaks the line, `Esc` stops or
 closes. The same actions, plus **Copy Output of Last Command** and **New
 Conversation**, are in the **ChatCLI** menu.
 
-To change a key, add it to `keymaps` in `hyper.json`:
+To change a key, add it to `keymaps` in the terminal's config file (`chatty.json` in Chatty, `hyper.json` in Hyper):
 
 ```json
 "keymaps": {
@@ -170,7 +175,7 @@ To change a key, add it to `keymaps` in `hyper.json`:
 
 ## 10. Settings
 
-Under `config.chatcli` in `hyper.json`. All optional:
+Under `config.chatcli` in the same file. All optional:
 
 ```json
 "config": {
@@ -196,4 +201,4 @@ also be changed by dragging its left edge.
   custom `shellArgs`. Inside `ssh` or `tmux` they are not tracked.
 - **`# ` does nothing in bash.** It needs bash 4 or newer; macOS ships 3.2.
   Use `Cmd+Shift+K`.
-- **A change I made to the plugin does not show up.** Restart Hyper.
+- **A change I made to the plugin does not show up.** Restart the terminal.

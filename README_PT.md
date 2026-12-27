@@ -1,6 +1,7 @@
 # chatcli-plugin
 
-O [ChatCLI](https://chatcli.ai) dentro do terminal [Hyper](https://github.com/quine-global/hyper).
+O [ChatCLI](https://github.com/diillson/chatcli) dentro do seu terminal: embutido no
+[Chatty](https://github.com/diillson/chatty) e instalável no [Hyper](https://github.com/quine-global/hyper).
 
 > Read in English: [README.md](README.md)
 
@@ -34,14 +35,24 @@ Interface em inglês e português do Brasil, seguindo o idioma do sistema.
 
 ## Requisitos
 
-- Hyper 4 (o [fork quine-global](https://github.com/quine-global/hyper) é o
-  mantido) no macOS, Linux ou Windows
+- [Chatty](https://github.com/diillson/chatty), que já vem com o plugin, ou
+  Hyper 4 (o [fork quine-global](https://github.com/quine-global/hyper) é o
+  mantido), no macOS, Linux ou Windows
 - ChatCLI 1.247 ou mais novo. Se não estiver instalado, o painel mostra um
   roteiro com os comandos para instalar e configurar pelo próprio terminal
 - zsh ou bash para os blocos de comando e os pedidos com `# ` (o painel e o
   `Cmd+Shift+K` funcionam com qualquer shell, inclusive PowerShell e fish)
 
 ## Instalar
+
+### Chatty
+
+Nada a instalar: o [Chatty](https://github.com/diillson/chatty/releases/latest)
+é o terminal feito para o ChatCLI e traz este plugin embutido. O arquivo de
+configuração dele é o `chatty.json` (Chatty → Preferences), onde entram as
+opções abaixo.
+
+### Hyper
 
 Acrescente o plugin a `plugins` no `hyper.json` do Hyper (Hyper → Preferences)
 e reinicie o Hyper:
@@ -91,7 +102,7 @@ aberto uma vez para que a configuração exista.
 | Copiar a saída do último comando | só pelo menu | só pelo menu |
 
 As mesmas ações estão no menu **ChatCLI**. Para trocar uma tecla, defina-a em
-`keymaps` no `hyper.json`, por exemplo `"chatcli:toggle-panel": "ctrl+alt+c"`.
+`keymaps` no arquivo de configuração do terminal (`chatty.json` ou `hyper.json`), por exemplo `"chatcli:toggle-panel": "ctrl+alt+c"`.
 Os comandos são `chatcli:toggle-panel`, `chatcli:ask-command`,
 `chatcli:explain-last`, `chatcli:fix-last`, `chatcli:attach-last`,
 `chatcli:copy-last-output` e `chatcli:new-chat`.
@@ -101,7 +112,7 @@ andamento ou fecha o painel, `/` lista os comandos.
 
 ## Configuração
 
-Em `config.chatcli` no `hyper.json`. Todas as chaves são opcionais.
+Em `config.chatcli` no `chatty.json` ou no `hyper.json`. Todas as chaves são opcionais.
 
 | Chave | Padrão | Significado |
 | --- | --- | --- |

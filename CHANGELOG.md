@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/diillson/chatcli-plugin/compare/v0.2.0...v0.3.0) (2026-12-27)
+
+
+### Features
+
+* **setup:** install ChatCLI, choose the model provider and keep it updated from the panel ([911ae04](https://github.com/diillson/chatcli-plugin/commit/911ae04d38bb0976867fd77b43d09265a9c36c45))
+
 ## 0.2.0
 
 - New look, following ChatCLI's logo: its teal-to-blue prompt is the brand

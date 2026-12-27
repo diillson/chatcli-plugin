@@ -1,6 +1,6 @@
 {
   "name": "chatcli-plugin",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "ChatCLI inside your terminal (built into Chatty, installable in Hyper): command blocks, natural-language commands, error explanations and an agent side panel.",
   "type": "module",
   "main": "dist/index.cjs",

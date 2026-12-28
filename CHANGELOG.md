@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/diillson/chatcli-plugin/compare/v0.3.1...v0.3.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **command:** write described commands inside the panel conversation ([#6](https://github.com/diillson/chatcli-plugin/issues/6)) ([1c8c34f](https://github.com/diillson/chatcli-plugin/commit/1c8c34f680b36797599dbc85a8ea8301eda83df7))
+
 ## [0.3.1](https://github.com/diillson/chatcli-plugin/compare/v0.3.0...v0.3.1) (2026-12-27)
 
 

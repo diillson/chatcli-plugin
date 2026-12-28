@@ -214,7 +214,8 @@ Under `config.chatcli` in the same file. All optional:
 }
 ```
 
-The [README](../README.md#settings) has the full list. The panel's width can
+Without `locale`, the panel follows the language chosen in Chatty's
+**Language** menu, or the system's. The [README](../README.md#settings) has the full list. The panel's width can
 also be changed by dragging its left edge.
 
 ## When something does not work

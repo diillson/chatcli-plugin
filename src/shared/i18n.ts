@@ -234,10 +234,20 @@ export type Locale = keyof typeof catalogs;
 
 let current: Locale = 'en';
 
-/** Picks the catalog: an explicit setting wins over the system language. */
-export function resolveLocale(setting: 'auto' | Locale, systemLanguage: string | undefined): Locale {
+/**
+ * Picks the catalog: the plugin's own setting first, then the language the
+ * terminal was set to (Chatty's `language`), then the system language.
+ */
+export function resolveLocale(
+  setting: 'auto' | Locale,
+  systemLanguage: string | undefined,
+  terminalLanguage?: unknown
+): Locale {
   if (setting !== 'auto') {
     return setting;
+  }
+  if (typeof terminalLanguage === 'string' && Object.prototype.hasOwnProperty.call(catalogs, terminalLanguage)) {
+    return terminalLanguage as Locale;
   }
   return (systemLanguage ?? '').toLowerCase().startsWith('pt') ? 'pt' : 'en';
 }

@@ -216,7 +216,8 @@ Em `config.chatcli` no mesmo arquivo. Tudo opcional:
 }
 ```
 
-O [README](../README_PT.md#configuração) tem a lista completa. A largura do
+Sem `locale`, o painel segue o idioma escolhido no menu **Idioma** do
+Chatty, ou o do sistema. O [README](../README_PT.md#configuração) tem a lista completa. A largura do
 painel também muda arrastando a borda esquerda.
 
 ## Quando algo não funciona

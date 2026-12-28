@@ -138,11 +138,20 @@ async function run() {
       await typeInTerminal('\r');
       await until(`document.querySelectorAll('.chatcli-chip').length === ${before + 1}`, 'the generated command to run');
       await chipButton('Attach');
-      const tag = await until(`document.querySelector('.chatcli-attachments .chatcli-tag')?.textContent`, 'the attachment');
-      if (!tag.includes('echo generated-for list files')) {
-        throw new Error(`the block does not carry the generated command: ${tag}`);
+      // The outcome was already waiting in the panel; the click added the block again.
+      await until(`document.querySelectorAll('.chatcli-attachments .chatcli-tag').length === 2`, 'the outcome and the attachment');
+      const tags = await evaluate(`[...document.querySelectorAll('.chatcli-attachments .chatcli-tag')].map((t) => t.textContent)`);
+      if (!tags.every((tag) => tag.includes('echo generated-for list files'))) {
+        throw new Error(`the attachments do not carry the generated command: ${tags}`);
+      }
+      // The request and the command are a turn of the panel's conversation.
+      const turn = await evaluate(`document.querySelector('.chatcli-user')?.textContent + '|' + document.querySelector('.chatcli-md')?.textContent`);
+      if (!turn.includes('list files') || !turn.includes('echo generated-for list files')) {
+        throw new Error(`the conversation does not show the request: ${turn}`);
       }
       await click('.chatcli-attachments .chatcli-tag button');
+      await click('.chatcli-attachments .chatcli-tag button');
+      await until(`document.querySelectorAll('.chatcli-attachments .chatcli-tag').length === 0`, 'the attachments to go');
       await shot('generated-command');
     });
 

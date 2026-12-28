@@ -230,20 +230,77 @@ test('cancel stops a running prompt', async () => {
   bridge.stop(true);
 });
 
-test('a description becomes a command typed at the prompt, outside the conversation', async () => {
+test('a description becomes a command typed at the prompt, as a turn of the conversation', async () => {
   const {controller, bridge, pasted, toMain} = setup();
+  await controller.send('the port is 8443');
   await controller.generateCommand('u1', 'list big files');
   assert.deepEqual(pasted, [['u1', 'echo generated-for list big files']]);
   const state = controller.getState();
-  assert.equal(state.conversation.items.length, 0);
   assert.equal(state.toast, null);
-  // The helper runs in chat mode, in its own session.
+  assert.equal(state.busy, false);
+  // The request and the command are part of what the panel shows.
+  const items = state.conversation.items;
+  const asked = items[items.length - 2];
+  assert.ok(asked.kind === 'user' && asked.command === true && asked.text === 'list big files');
+  assert.ok(lastAgent(state).includes('echo generated-for list big files'));
+  // One session for both: the agent reads the conversation when it writes the command.
+  assert.equal(toMain.filter((m) => m.t === 'request' && m.method === 'session/new').length, 1);
+  const prompts = toMain.filter((m) => m.t === 'request' && m.method === 'session/prompt') as Array<{
+    params: {sessionId: string; prompt: Array<{text?: string}>};
+  }>;
+  assert.equal(prompts.length, 2);
+  assert.equal(prompts[0].params.sessionId, prompts[1].params.sessionId);
+  assert.ok(!JSON.stringify(prompts[1].params).includes('independent'));
+  // The turn borrows chat mode and gives the conversation's mode back.
+  const modes = toMain.filter((m) => m.t === 'request' && m.method === 'session/set_mode') as Array<{params: {modeId: string}}>;
+  assert.deepEqual(modes.map((m) => m.params.modeId), ['chat', 'coder']);
+  assert.equal(state.conversation.mode, 'coder');
+  await controller.send('and now?');
+  assert.equal(controller.getState().conversation.mode, 'coder');
+  bridge.stop(true);
+});
+
+test('a conversation in chat mode writes commands without changing mode', async () => {
+  const {controller, bridge, pasted, toMain} = setup({defaultMode: 'chat'});
+  await controller.generateCommand('u1', 'list files');
+  assert.equal(pasted.length, 1);
   const modes = toMain.filter((m) => m.t === 'request' && m.method === 'session/set_mode');
   assert.equal(modes.length, 1);
-  assert.equal((modes[0] as {params: {modeId: string}}).params.modeId, 'chat');
-  await controller.generateCommand('u1', 'another one');
-  assert.equal(toMain.filter((m) => m.t === 'request' && m.method === 'session/new').length, 1);
-  assert.equal(pasted.length, 2);
+  assert.equal(controller.getState().conversation.mode, 'chat');
+  bridge.stop(true);
+});
+
+test('the outcome of a written command waits in the panel and goes with the next message', async () => {
+  const {controller, bridge, toMain} = setup();
+  // A command that was not written here is nobody's outcome.
+  controller.commandFinished('u1', 'ls', '$ ls\n[exit code: 0]');
+  assert.equal(controller.getState().attachments.length, 0);
+  await controller.generateCommand('u1', 'list files');
+  controller.commandFinished('u1', 'echo generated-for list files', '$ echo generated-for list files\n[exit code: 1]\nboom');
+  controller.commandFinished('u1', 'ls', '$ ls\n[exit code: 0]');
+  const waiting = controller.getState().attachments;
+  assert.deepEqual(waiting.map((a) => a.label), ['echo generated-for list files']);
+  assert.equal(controller.getState().open, false);
+  await controller.send('why did it fail?');
+  const prompts = toMain.filter((m) => m.t === 'request' && m.method === 'session/prompt');
+  assert.ok(JSON.stringify(prompts[prompts.length - 1]).includes('boom'));
+  assert.equal(controller.getState().attachments.length, 0);
+  bridge.stop(true);
+});
+
+test('a description is refused while the conversation is answering, and a failed one types nothing', async () => {
+  const {controller, bridge, pasted, until} = setup();
+  const sending = controller.send('slow task');
+  await until((s) => lastAgent(s) === 'working', 'first chunk');
+  await controller.generateCommand('u1', 'list files');
+  assert.equal(pasted.length, 0);
+  assert.equal(controller.getState().toast?.tone, 'error');
+  controller.cancel();
+  await sending;
+  await controller.generateCommand('u1', 'noprovider Request: x');
+  assert.equal(pasted.length, 0);
+  assert.equal(controller.getState().toast?.tone, 'error');
+  assert.equal(controller.getState().conversation.mode, 'coder');
   bridge.stop(true);
 });
 

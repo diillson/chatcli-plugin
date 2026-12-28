@@ -19,7 +19,7 @@ export interface PlanEntry {
 }
 
 export type Item =
-  | {kind: 'user'; id: number; text: string; attachments: string[]}
+  | {kind: 'user'; id: number; text: string; attachments: string[]; /** A description to write a command from. */ command?: boolean}
   | {kind: 'agent'; id: number; text: string}
   | {kind: 'thought'; id: number; text: string}
   | ToolItem

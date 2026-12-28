@@ -1,6 +1,6 @@
 // State and behavior of the plugin in one renderer (one Hyper window): the
-// agent connection, the panel conversation, the helper session that turns a
-// description into a command, and permission prompts.
+// agent connection, the panel conversation, the commands it writes from a
+// description, and permission prompts.
 
 import {defaultConfig} from '../shared/config.ts';
 import type {PluginConfig} from '../shared/config.ts';
@@ -211,10 +211,13 @@ export class Controller {
   private readyWaiters: Array<{resolve: () => void; reject: (e: RpcErrorShape) => void}> = [];
   private sessionId: string | null = null;
   private sessionPromise: Promise<string> | null = null;
-  private helperId: string | null = null;
-  private helperPromise: Promise<string> | null = null;
-  private helperReply = '';
-  private helperBusy = false;
+  /** A command is being written: a turn of the conversation, in chat mode. */
+  private commandTurn = false;
+  private commandReply = '';
+  /** Terminals holding a written command that has not run yet. */
+  private readonly awaitingRun = new Set<string>();
+  /** The attachment that carries the outcome of the last written command. */
+  private outcomeId = 0;
   /** Terminal context last sent to the agent, to avoid repeating it. */
   private contextSent = '';
   private nextAttachment = 1;
@@ -362,8 +365,7 @@ export class Controller {
     this.pending.clear();
     this.sessionId = null;
     this.sessionPromise = null;
-    this.helperId = null;
-    this.helperPromise = null;
+    this.awaitingRun.clear();
     this.contextSent = '';
     this.patch({status, hasSession: false, permission: null, ...extra});
     waiters.forEach((w) => w.reject(failure));
@@ -374,22 +376,25 @@ export class Controller {
     if (!isRecord(params)) {
       return;
     }
-    if (params.sessionId === this.helperId && this.helperId !== null) {
-      const update = params.update;
-      if (isRecord(update) && update.sessionUpdate === 'agent_message_chunk' && isRecord(update.content)) {
-        this.helperReply += typeof update.content.text === 'string' ? update.content.text : '';
-      }
-      return;
-    }
     if (params.sessionId === this.sessionId && this.sessionId !== null) {
+      const update = params.update;
+      if (this.commandTurn && isRecord(update)) {
+        if (update.sessionUpdate === 'current_mode_update') {
+          // The turn borrows chat mode; the conversation keeps the user's.
+          return;
+        }
+        if (update.sessionUpdate === 'agent_message_chunk' && isRecord(update.content)) {
+          this.commandReply += typeof update.content.text === 'string' ? update.content.text : '';
+        }
+      }
       this.patch({conversation: applyUpdate(this.state.conversation, params.update)});
     }
   }
 
   private onPermission(key: string, params: unknown): void {
     const record = isRecord(params) ? params : {};
-    if (record.sessionId !== this.sessionId || this.sessionId === null) {
-      // The helper session never runs tools; anything else is not ours.
+    if (record.sessionId !== this.sessionId || this.sessionId === null || this.commandTurn) {
+      // Writing a command runs nothing; anything else is not ours.
       this.post({t: 'permission-reply', key, outcome: {outcome: 'cancelled'}});
       return;
     }
@@ -483,29 +488,6 @@ export class Controller {
       );
     }
     return this.sessionPromise;
-  }
-
-  /** The helper session answers one-off requests in chat mode (no tools). */
-  private ensureHelper(): Promise<string> {
-    if (this.helperId) {
-      return Promise.resolve(this.helperId);
-    }
-    if (!this.helperPromise) {
-      const promise = (async () => {
-        const {id} = await this.newSession();
-        await this.request('session/set_mode', {sessionId: id, modeId: 'chat'});
-        this.helperId = id;
-        return id;
-      })();
-      this.helperPromise = promise;
-      const clear = () => {
-        if (this.helperPromise === promise) {
-          this.helperPromise = null;
-        }
-      };
-      promise.then(clear, clear);
-    }
-    return this.helperPromise;
   }
 
   // ---- panel ---------------------------------------------------------------
@@ -870,6 +852,21 @@ export class Controller {
     this.storage?.setItem(openKey, '1');
   }
 
+  /**
+   * A command finished in a terminal. The first one after a written command
+   * is that command's outcome: it waits in the panel, in sight, and goes with
+   * the next message, so "why did it fail?" needs no explaining.
+   */
+  commandFinished(uid: string, label: string, text: string): void {
+    if (!this.awaitingRun.delete(uid)) {
+      return;
+    }
+    const id = this.nextAttachment++;
+    const kept = this.state.attachments.filter((a) => a.id !== this.outcomeId);
+    this.outcomeId = id;
+    this.patch({attachments: [...kept, {id, label, text}].slice(-6)});
+  }
+
   detach(id: number): void {
     this.patch({attachments: this.state.attachments.filter((a) => a.id !== id)});
   }
@@ -918,40 +915,92 @@ export class Controller {
     }
   }
 
+  /**
+   * Writes a command from a description, as a turn of the panel's own
+   * conversation: the agent reads what was said before, and what it wrote
+   * stays there for the questions that follow. The turn runs in chat mode,
+   * where the agent only answers, and the conversation's mode comes back.
+   */
   async generateCommand(uid: string, description: string): Promise<void> {
     const request = description.trim();
-    if (request === '' || this.helperBusy) {
+    if (request === '') {
       return;
     }
-    this.helperBusy = true;
+    if (this.state.busy) {
+      this.showToast({uid, text: t('nl.busy'), tone: 'error'}, 5000);
+      return;
+    }
+    const outcome = this.state.attachments.filter((a) => a.id === this.outcomeId);
+    this.commandReply = '';
     this.showToast({uid, text: t('nl.generating'), tone: 'progress'});
+    this.patch({
+      busy: true,
+      attachments: this.state.attachments.filter((a) => a.id !== this.outcomeId),
+      conversation: addItem(this.state.conversation, {
+        kind: 'user',
+        text: request,
+        attachments: outcome.map((a) => a.label),
+        command: true
+      })
+    });
+    let sessionId = '';
+    let restore = '';
     try {
-      const sessionId = await this.ensureHelper();
+      sessionId = await this.ensureSession();
+      const {mode, modes} = this.state.conversation;
+      this.commandTurn = true;
+      if (mode !== 'chat' && modes.some((m) => m.id === 'chat')) {
+        await this.request('session/set_mode', {sessionId, modeId: 'chat'});
+        restore = mode;
+      }
       const active = this.host?.active();
       const shell = active?.uid === uid && active.shell ? active.shell : 'sh';
       const cwd = active?.uid === uid ? active.cwd : '';
-      this.helperReply = '';
       const instruction = [
-        'You translate a request into one shell command.',
+        'Write one shell command for the request below. I will run it myself in my terminal.',
         `Target: ${shell} on ${this.host?.platform ?? 'unix'}${cwd ? `, current directory ${cwd}` : ''}.`,
-        'Answer with the command alone: no explanation, no code fence, no comments.',
+        'Answer with the command alone, in one fenced code block: no explanation, no comments.',
         'If several steps are needed, join them into one line with && or pipes.',
-        'This request is independent of any earlier one.',
+        'Use what this conversation already holds (values, names, paths, earlier commands and their results) wherever the request refers to it.',
         '',
         `Request: ${request}`
       ].join('\n');
-      await this.request('session/prompt', {sessionId, prompt: [{type: 'text', text: instruction}]});
-      const command = extractCommand(this.helperReply);
+      const prompt: unknown[] = outcome.map((a) => ({
+        type: 'resource',
+        resource: {uri: `terminal://${a.label}`, mimeType: 'text/plain', text: a.text}
+      }));
+      prompt.push({type: 'text', text: instruction});
+      const result = await this.request('session/prompt', {sessionId, prompt});
+      const stop = isRecord(result) ? result.stopReason : '';
+      if (stop === 'cancelled') {
+        this.showToast(null);
+        this.notice(t('panel.cancelled'), 'info');
+        return;
+      }
+      if (stop === 'refusal') {
+        this.showToast({uid, text: t('nl.failed', this.commandReply.trim()), tone: 'error'}, 8000);
+        if (this.commandReply.includes(noProviderReply)) {
+          this.openProviders();
+        }
+        return;
+      }
+      const command = extractCommand(this.commandReply);
       if (command === '') {
         this.showToast({uid, text: t('nl.empty'), tone: 'error'}, 6000);
         return;
       }
       this.showToast(null);
+      this.awaitingRun.add(uid);
       this.host?.paste(uid, command);
     } catch (err) {
       this.showToast({uid, text: t('nl.failed', errorMessage(err)), tone: 'error'}, 8000);
     } finally {
-      this.helperBusy = false;
+      if (restore !== '' && this.sessionId === sessionId) {
+        // A failure here means the agent is gone, and its session with it.
+        await this.request('session/set_mode', {sessionId, modeId: restore}).catch(() => {});
+      }
+      this.commandTurn = false;
+      this.patch({busy: false, permission: null});
     }
   }
 }

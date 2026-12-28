@@ -28,10 +28,11 @@ function ItemView(props: {item: Item; actions: MarkdownActions}): ReactNS.ReactE
         'div',
         {className: 'chatcli-item chatcli-user'},
         item.text,
-        item.attachments.length > 0
+        item.command || item.attachments.length > 0
           ? h(
               'div',
               {className: 'chatcli-user-attachments'},
+              item.command ? h('span', {key: 'command', className: 'chatcli-tag'}, t('nl.title')) : null,
               ...item.attachments.map((label, i) => h('span', {key: i, className: 'chatcli-tag'}, `$ ${label}`))
             )
           : null

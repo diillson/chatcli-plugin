@@ -147,7 +147,7 @@ Em `config.chatcli` no `chatty.json` ou no `hyper.json`. Todas as chaves são op
 | `blockActions` | `true` | Desenha a barra e a etiqueta nos comandos concluídos |
 | `maxContextLines` | `300` | Máximo de linhas da saída de um comando enviadas ao agente (o final é mantido) |
 | `autoUpdate` | `true` | Atualiza o ChatCLI com o atualizador dele quando sai uma release mais nova; `false` só avisa |
-| `locale` | `"auto"` | `auto`, `en` ou `pt` |
+| `locale` | `"auto"` | Idioma do painel e do menu dele: `en`, `pt`, ou `auto` para seguir o idioma do terminal (menu **Idioma** do Chatty) e, sem ele, o do sistema |
 
 ## Como funciona
 

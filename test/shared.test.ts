@@ -61,6 +61,14 @@ test('i18n: locale resolution and formatting', () => {
   assert.equal(resolveLocale('auto', 'en-US'), 'en');
   assert.equal(resolveLocale('auto', undefined), 'en');
   assert.equal(resolveLocale('en', 'pt-BR'), 'en');
+  // The terminal's own language setting comes before the system's.
+  assert.equal(resolveLocale('auto', 'pt-BR', 'en'), 'en');
+  assert.equal(resolveLocale('auto', 'en-US', 'pt'), 'pt');
+  assert.equal(resolveLocale('pt', 'en-US', 'en'), 'pt');
+  // "auto", a language with no catalog or no setting at all: the system decides.
+  assert.equal(resolveLocale('auto', 'pt-BR', 'auto'), 'pt');
+  assert.equal(resolveLocale('auto', 'pt-BR', 'toString'), 'pt');
+  assert.equal(resolveLocale('auto', 'pt-BR', undefined), 'pt');
   setLocale('pt');
   assert.equal(t('block.exit', 127), 'saída 127');
   setLocale('en');

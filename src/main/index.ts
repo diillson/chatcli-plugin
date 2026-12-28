@@ -57,8 +57,17 @@ function config(): PluginConfig {
   }
 }
 
+/** The language the terminal itself was set to, where it has such a setting. */
+function terminalLanguage(): unknown {
+  try {
+    return app?.config.getConfig().language;
+  } catch {
+    return undefined;
+  }
+}
+
 function applyLocale(): void {
-  setLocale(resolveLocale(config().locale, app?.getLocale()));
+  setLocale(resolveLocale(config().locale, app?.getLocale(), terminalLanguage()));
 }
 
 function stopAll(): void {

@@ -253,7 +253,7 @@ export function decorateHyper(Hyper: ReactNS.ComponentType<AnyProps>, env: Decor
 
 interface HyperAction {
   type: string;
-  config?: {chatcli?: unknown};
+  config?: {chatcli?: unknown; language?: unknown};
   uid?: string;
 }
 
@@ -263,7 +263,7 @@ export const middleware = (store_: HyperStore) => (next: (action: HyperAction) =
     case 'CONFIG_LOAD':
     case 'CONFIG_RELOAD': {
       const config = resolveConfig(action.config?.chatcli);
-      setLocale(resolveLocale(config.locale, navigator.language));
+      setLocale(resolveLocale(config.locale, navigator.language, action.config?.language));
       controller.setConfig(config);
       break;
     }

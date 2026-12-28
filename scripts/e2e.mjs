@@ -71,6 +71,25 @@ async function ask(prompt) {
   await hyper.enter();
 }
 
+// The terminal's own notice of a new version, raised through its store.
+async function showNotice() {
+  await evaluate(
+    `window.store.dispatch({type: 'UPDATE_AVAILABLE', version: '99.0.0', notes: 'A notice long enough to reach across the corner of the window', releaseUrl: 'https://example.com', canInstall: false})`
+  );
+  await until(`!!document.querySelector('.notifications_view .notification_indicator')`, 'the notice');
+  await sleep(300);
+}
+
+// Describes the overlap of the notice with an element of ours, or '' when there is none.
+const overlapWith = (selector) => `(() => {
+  const a = document.querySelector('.notifications_view .notification_indicator').getBoundingClientRect();
+  const b = document.querySelector('${selector}').getBoundingClientRect();
+  const apart = a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom;
+  const inside = a.left >= 0 && a.right <= window.innerWidth && a.bottom <= window.innerHeight;
+  const box = (r) => [r.left, r.top, r.right, r.bottom].map(Math.round).join(',');
+  return apart && inside ? '' : box(a) + ' against ' + box(b);
+})()`;
+
 // ---- the run ----------------------------------------------------------------------
 
 async function slashCommands() {
@@ -205,6 +224,15 @@ async function run() {
       );
     });
 
+    await step('terminal notices stay clear of the panel', async () => {
+      await showNotice();
+      const overlap = await evaluate(overlapWith('.chatcli-panel'));
+      await shot('notice-open');
+      if (overlap) {
+        throw new Error(`the notice covers the panel: ${overlap}`);
+      }
+    });
+
     await step('tool calls, plan and runnable code blocks', async () => {
       await ask('use a tool');
       await until(`!!document.querySelector('.chatcli-tool-completed')`, 'the tool call');
@@ -309,6 +337,15 @@ async function run() {
       throw new Error(`the terminal is still ${gap}px short`);
     }
     await shot('closed');
+  });
+
+  await step('terminal notices stay clear of the button', async () => {
+    await showNotice();
+    const overlap = await evaluate(overlapWith('.chatcli-fab'));
+    await shot('notice-closed');
+    if (overlap) {
+      throw new Error(`the notice covers the button: ${overlap}`);
+    }
   });
 
   await step('no errors were logged by the page', async () => {

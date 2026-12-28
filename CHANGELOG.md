@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/diillson/chatcli-plugin/compare/v0.3.2...v0.4.0) (2026-12-28)
+
+
+### Features
+
+* **i18n:** follow the language the terminal was set to ([#9](https://github.com/diillson/chatcli-plugin/issues/9)) ([1fc0433](https://github.com/diillson/chatcli-plugin/commit/1fc0433de41dd771e1806ae8a9aee8c8a5136284))
+
+
+### Bug Fixes
+
+* **panel:** keep the terminal's notices clear of the panel and the button ([#8](https://github.com/diillson/chatcli-plugin/issues/8)) ([49b2367](https://github.com/diillson/chatcli-plugin/commit/49b236747d1856ad63f5be84b7dbcd303921a5e6))
+
 ## [0.3.2](https://github.com/diillson/chatcli-plugin/compare/v0.3.1...v0.3.2) (2026-12-28)
 
 

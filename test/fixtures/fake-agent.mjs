@@ -100,7 +100,7 @@ async function prompt(id, params) {
         {content: 'Report', priority: 'medium', status: 'in_progress'}
       ]
     });
-    chunk(sessionId, 'Found **2 files**.\n\n```sh\nls -la\n```\n');
+    chunk(sessionId, 'Found **2 files**.\n\n```sh\nls\n```\n');
     return done('end_turn');
   }
   chunk(sessionId, 'echo: ');

@@ -98,8 +98,11 @@ const blockActions: BlockActions = {
     controller.attach(integration.label(block), integration.describe(block));
   },
   copy,
-  // The command that just ended may have been the install.
-  finished: () => controller.recheck(),
+  finished(integration, block) {
+    controller.commandFinished(integration.uid, integration.label(block), integration.describe(block));
+    // The command that just ended may have been the install.
+    controller.recheck();
+  },
   naturalLanguage: (uid, text) => void controller.generateCommand(uid, text),
   enabled: () => controller.getConfig().blockActions,
   maxLines: () => controller.getConfig().maxContextLines

@@ -15,7 +15,7 @@ export interface BlockActions {
   explain(integration: TermIntegration, block: Block, intent: 'explain' | 'fix'): void;
   attach(integration: TermIntegration, block: Block): void;
   /** A command finished in this terminal. */
-  finished(): void;
+  finished(integration: TermIntegration, block: Block): void;
   copy(text: string): void;
   naturalLanguage(uid: string, text: string): void;
   enabled(): boolean;
@@ -45,7 +45,7 @@ export class TermIntegration {
       onBlockDone: (block) => {
         this.endColumns.set(block.id, xterm.buffer.active.cursorX);
         this.decorate(block);
-        actions.finished();
+        actions.finished(this, block);
       },
       onNaturalLanguage: (text) => actions.naturalLanguage(uid, text)
     });

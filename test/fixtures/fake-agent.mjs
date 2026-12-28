@@ -6,7 +6,7 @@
 //   "tool"       → announces a tool call, completes it, then answers
 //   "slow"       → waits until cancelled
 //   "crash"      → exits abruptly
-//   "Request: …" → answers with a shell command (the description helper)
+//   "Request: …" → answers with a shell command (a described request)
 //   anything else → echoes the prompt back in two chunks
 //
 // FAKE_AGENT_LOG, when set, receives every incoming message as a JSON line.

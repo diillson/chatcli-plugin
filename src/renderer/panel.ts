@@ -657,6 +657,22 @@ function panelWidth(wanted: number, available: number): number {
   return Math.min(wanted, Math.max(280, available - 240));
 }
 
+/** Height of the floating button and its distance from the corner, as in the stylesheet. */
+const FAB_HEIGHT = 28;
+const CORNER_GAP = 14;
+
+/**
+ * The terminal shows its own notices (a new version, the window size, the
+ * font size) in the bottom right corner of the window, which is where the
+ * panel and the floating button live. They are kept over the terminal area
+ * instead: beside the panel when it is open, above the button when it is not.
+ */
+function noticesRule(layout: Layout, panel: number): string {
+  const right = layout.right + panel + CORNER_GAP;
+  const bottom = layout.bottom + CORNER_GAP + (panel > 0 ? 0 : FAB_HEIGHT + 8);
+  return `.notifications_view { right: ${right}px !important; bottom: ${bottom}px !important; }`;
+}
+
 export function Overlay(props: {actions: MarkdownActions}) {
   const state = useControllerState();
   const react = R();
@@ -729,6 +745,7 @@ export function Overlay(props: {actions: MarkdownActions}) {
     null,
     // The terminals give up the panel's width; xterm refits on its own.
     state.open ? h('style', null, `.terms_terms { margin-right: ${width}px !important; }`) : null,
+    h('style', null, noticesRule(layout, state.open ? width : 0)),
     state.open ? h(Panel as never, {state, layout, width, actions: props.actions}) : null,
     !state.open
       ? h(

@@ -2,6 +2,8 @@
 // is validated: a malformed value falls back to its default instead of
 // breaking the terminal.
 
+import {isModelName, isProviderId} from './providers.ts';
+
 export type Mode = 'coder' | 'chat' | 'agent';
 
 export interface PluginConfig {
@@ -25,6 +27,12 @@ export interface PluginConfig {
   maxContextLines: number;
   /** Update ChatCLI when a newer release exists; false only tells about it. */
   autoUpdate: boolean;
+  /** Model provider ChatCLI answers with (`OPENAI`, `CLAUDEAI`, …); '' leaves ChatCLI's own choice. */
+  provider: string;
+  /** Model of that provider; '' leaves the provider's default. */
+  model: string;
+  /** Most tokens of an answer; 0 leaves the model's default. */
+  maxTokens: number;
 }
 
 export const defaultConfig: PluginConfig = {
@@ -37,7 +45,10 @@ export const defaultConfig: PluginConfig = {
   locale: 'auto',
   blockActions: true,
   maxContextLines: 300,
-  autoUpdate: true
+  autoUpdate: true,
+  provider: '',
+  model: '',
+  maxTokens: 0
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -86,6 +97,17 @@ export function resolveConfig(raw: unknown): PluginConfig {
   }
   if (typeof raw.maxContextLines === 'number' && Number.isFinite(raw.maxContextLines)) {
     cfg.maxContextLines = clamp(Math.round(raw.maxContextLines), 20, 5000);
+  }
+  // These end up in the file ChatCLI reads its variables from, so each is
+  // kept to what such a value looks like.
+  if (typeof raw.provider === 'string' && isProviderId(raw.provider.trim().toUpperCase())) {
+    cfg.provider = raw.provider.trim().toUpperCase();
+  }
+  if (typeof raw.model === 'string' && isModelName(raw.model.trim())) {
+    cfg.model = raw.model.trim();
+  }
+  if (typeof raw.maxTokens === 'number' && Number.isInteger(raw.maxTokens) && raw.maxTokens > 0) {
+    cfg.maxTokens = Math.min(raw.maxTokens, 10_000_000);
   }
   return cfg;
 }

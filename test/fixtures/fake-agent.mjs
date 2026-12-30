@@ -128,7 +128,18 @@ createInterface({input: process.stdin}).on('line', (line) => {
     case 'initialize':
       // A line that is not protocol must be tolerated by the client.
       process.stdout.write('warming up\n');
-      write({id, result: {protocolVersion: 1, agentInfo: {name: 'fake-agent', version: '9.9.9'}, agentCapabilities: {}, authMethods: []}});
+      write({
+        id,
+        result: {
+          protocolVersion: 1,
+          agentInfo: {name: 'fake-agent', version: '9.9.9'},
+          // A ChatCLI that completes and lists models says so; an older one says nothing.
+          agentCapabilities: process.env.FAKE_AGENT_EXTENSIONS
+            ? {_meta: {chatcli: {complete: true, models: true, dotenv: {path: process.env.FAKE_AGENT_DOTENV ?? '', origin: process.env.FAKE_AGENT_DOTENV_ORIGIN ?? 'none', exists: true}}}}
+            : {},
+          authMethods: []
+        }
+      });
       break;
     case 'session/new': {
       const sessionId = `s${++sessions}`;
@@ -152,6 +163,34 @@ createInterface({input: process.stdin}).on('line', (line) => {
     case 'session/cancel':
       cancels.get(params.sessionId)?.();
       cancels.delete(params.sessionId);
+      break;
+    case '_chatcli/complete': {
+      const line = String(params.line ?? '');
+      if (line.startsWith('/session ')) {
+        const word = line.slice('/session '.length);
+        const items = [
+          {text: 'new', description: 'Start a session'},
+          {text: 'list', description: 'List sessions'},
+          {text: 'load', description: 'Load a session'}
+        ].filter((item) => item.text.startsWith(word));
+        write({id, result: {word, items}});
+      } else {
+        write({id, result: {word: '', items: []}});
+      }
+      break;
+    }
+    case '_chatcli/models':
+      write({
+        id,
+        result: {
+          active_provider: 'OPENAI',
+          active_model: 'gpt-test',
+          providers: [
+            {name: 'OPENAI', active: true, models: ['gpt-test', 'gpt-other'], models_source: 'catalog'},
+            {name: 'XAI', active: false, models: ['grok-test'], models_source: 'catalog'}
+          ]
+        }
+      });
       break;
     default:
       if (id !== undefined) {

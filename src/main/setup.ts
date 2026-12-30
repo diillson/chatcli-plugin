@@ -5,14 +5,15 @@
 
 import {execFile as nodeExecFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {request as httpsRequest} from 'node:https';
 import {homedir} from 'node:os';
-import {dirname, join} from 'node:path';
+import {dirname, isAbsolute, join, resolve} from 'node:path';
 
-import {updateDotenv} from '../shared/dotenv.ts';
-import {findProvider, parseProviderList, providerChoice} from '../shared/providers.ts';
-import type {ProviderStatus, UpdateInfo, UpdateResult} from '../shared/protocol.ts';
+import {readDotenv, updateDotenv} from '../shared/dotenv.ts';
+import {PROVIDERS, findProvider, isModelName, parseProviderList, providerChoice, tuningValues} from '../shared/providers.ts';
+import type {TuningChoice} from '../shared/providers.ts';
+import type {ProviderStatus, StoredSettings, Tuning, UpdateInfo, UpdateResult} from '../shared/protocol.ts';
 import {CHATCLI_RELEASES, checksumFor, isNewer, releaseAsset, tagFromLocation} from '../shared/release.ts';
 
 export interface HttpResponse {
@@ -219,30 +220,127 @@ export class SetupService {
   }
 
   /** The file ChatCLI reads its variables from: $CHATCLI_DOTENV, or ~/.chatcli/.env. */
+  /** A path as ChatCLI reads it from a variable: `~` is the home, a relative one starts at the home. */
+  private userPath(raw: string, home: string): string {
+    if (raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\')) {
+      return join(home, raw.slice(1));
+    }
+    return isAbsolute(raw) ? raw : resolve(home, raw);
+  }
+
+  /** The home ChatCLI sees when started with this environment. */
+  private homeOf(env: Record<string, string>): string {
+    const named = (this.platform === 'win32' ? env.USERPROFILE : env.HOME) ?? '';
+    return named.trim() !== '' ? named : this.home;
+  }
+
+  /** ChatCLI's own directory: the one CHATCLI_STATE_DIR names, ~/.chatcli otherwise. */
+  stateDir(env: Record<string, string>): string {
+    const custom = (env.CHATCLI_STATE_DIR ?? '').trim();
+    return custom !== '' ? this.userPath(custom, this.homeOf(env)) : join(this.homeOf(env), '.chatcli');
+  }
+
+  /**
+   * The file ChatCLI reads its variables from, found the way ChatCLI finds
+   * it: the one CHATCLI_DOTENV names, even when it does not exist yet; else
+   * the .env of ChatCLI's directory; else the .env of the home. With none of
+   * them there, the one of ChatCLI's directory is where a new one goes.
+   *
+   * A .env in the folder a ChatCLI is started from can take the place of all
+   * of these for that ChatCLI. It belongs to a project, so nothing is stored
+   * there: the running agent says when one is in effect.
+   */
   dotenvPath(env: Record<string, string>): string {
     const custom = (env.CHATCLI_DOTENV ?? '').trim();
     if (custom !== '') {
-      return custom === '~' || custom.startsWith('~/') ? join(this.home, custom.slice(1)) : custom;
+      return this.userPath(custom, this.homeOf(env));
     }
-    return join(this.home, '.chatcli', '.env');
+    const own = join(this.stateDir(env), '.env');
+    for (const candidate of [own, join(this.homeOf(env), '.env')]) {
+      try {
+        if (statSync(candidate).isFile()) {
+          return candidate;
+        }
+      } catch {
+        // Not there: the next one.
+      }
+    }
+    return own;
   }
 
-  /** Stores the provider choice; returns the file written. */
-  saveProvider(id: string, input: Record<string, string>, login: boolean, env: Record<string, string>): string {
-    const spec = findProvider(id);
-    if (!spec) {
-      throw new SetupError('provider', id);
+  /** Whether the variables file gives a variable a value. */
+  fileSets(env: Record<string, string>, name: string): boolean {
+    try {
+      return (readDotenv(readFileSync(this.dotenvPath(env), 'utf8'))[name] ?? '') !== '';
+    } catch {
+      return false;
     }
-    const choice = providerChoice(spec, input, login);
-    if (!choice.ok) {
-      throw new SetupError('fields', [...choice.missing, ...choice.invalid].join(', '));
+  }
+
+  /** What the variables file holds for the providers; an absent file holds nothing. */
+  stored(env: Record<string, string>): StoredSettings {
+    const file = this.dotenvPath(env);
+    let vars: Record<string, string> = {};
+    try {
+      vars = readDotenv(readFileSync(file, 'utf8'));
+    } catch {
+      // No file yet, or one that cannot be read: nothing is stored.
     }
+    const open = new Set<string>(['LLM_PROVIDER']);
+    const known = new Set<string>(open);
+    for (const spec of PROVIDERS) {
+      for (const field of spec.fields) {
+        known.add(field.env);
+        if (!field.secret) {
+          open.add(field.env);
+        }
+      }
+      for (const name of [spec.modelEnv, spec.maxTokensEnv]) {
+        if (name) {
+          known.add(name);
+          open.add(name);
+        }
+      }
+    }
+    const set: string[] = [];
+    const values: Record<string, string> = {};
+    const exported: string[] = [];
+    const exportedValues: Record<string, string> = {};
+    const shadowed: string[] = [];
+    for (const name of known) {
+      const value = vars[name] ?? '';
+      if (value !== '') {
+        set.push(name);
+        if (open.has(name)) {
+          values[name] = value;
+        }
+      }
+      const outside = env[name] ?? '';
+      if (outside !== '') {
+        exported.push(name);
+        if (open.has(name)) {
+          exportedValues[name] = outside;
+        }
+        if (value !== '' && outside !== value) {
+          shadowed.push(name);
+        }
+      }
+    }
+    return {file, provider: (vars.LLM_PROVIDER ?? '').trim().toUpperCase(), set, values, exported, exportedValues, shadowed};
+  }
+
+  /** Writes variables where ChatCLI reads them, leaving every other line of the file as it is. */
+  private writeDotenv(env: Record<string, string>, values: Record<string, string>, remove: readonly string[] = []): string {
     const file = this.dotenvPath(env);
     try {
       mkdirSync(dirname(file), {recursive: true, mode: 0o700});
       const before = existsSync(file) ? readFileSync(file, 'utf8') : '';
+      const after = updateDotenv(before, values, remove);
+      if (after === before) {
+        return file;
+      }
       const staged = `${file}.tmp`;
-      writeFileSync(staged, updateDotenv(before, choice.values), {mode: 0o600});
+      writeFileSync(staged, after, {mode: 0o600});
       if (this.platform !== 'win32') {
         chmodSync(staged, 0o600);
       }
@@ -251,6 +349,65 @@ export class SetupService {
       throw new SetupError('write', (err as Error).message);
     }
     return file;
+  }
+
+  /** Stores the provider choice, with its model and token limit when given; returns the file written. */
+  saveProvider(id: string, input: Record<string, string>, login: boolean, env: Record<string, string>, tuning?: Tuning): string {
+    const spec = findProvider(id);
+    if (!spec) {
+      throw new SetupError('provider', id);
+    }
+    // A key the file has, or the shell exports, need not be typed again.
+    const have = this.stored(env);
+    const choice = providerChoice(spec, input, login, [...have.set, ...have.exported]);
+    if (!choice.ok) {
+      throw new SetupError('fields', [...choice.missing, ...choice.invalid].join(', '));
+    }
+    const values = {...choice.values};
+    const remove: string[] = [];
+    if (tuning) {
+      const model = tuning.model?.trim();
+      if (spec.modelEnv && model !== undefined) {
+        if (model === '') {
+          remove.push(spec.modelEnv);
+        } else if (isModelName(model)) {
+          values[spec.modelEnv] = model;
+        } else {
+          throw new SetupError('fields', spec.modelEnv);
+        }
+      }
+      if (spec.maxTokensEnv && tuning.maxTokens !== undefined) {
+        if (tuning.maxTokens === 0) {
+          remove.push(spec.maxTokensEnv);
+        } else if (Number.isInteger(tuning.maxTokens) && tuning.maxTokens > 0) {
+          values[spec.maxTokensEnv] = String(tuning.maxTokens);
+        } else {
+          throw new SetupError('fields', spec.maxTokensEnv);
+        }
+      }
+    }
+    return this.writeDotenv(env, values, remove);
+  }
+
+  /**
+   * Makes the variables file say what the terminal's settings ask for: the
+   * provider, its model, its token limit. Only what the settings name is
+   * written, and only when the file says otherwise. Returns the variables
+   * that say it, and what could not be applied because the provider has no
+   * such setting.
+   */
+  applyTuning(choice: TuningChoice, env: Record<string, string>): {values: Record<string, string>; skipped: string[]} {
+    if (choice.provider === '' && choice.model === '' && choice.maxTokens === 0) {
+      return {values: {}, skipped: []};
+    }
+    // The provider a model belongs to, when the settings name none: the one
+    // ChatCLI would boot on, which the shell decides before the file does.
+    const stored = this.stored(env);
+    const applied = tuningValues(choice, (env.LLM_PROVIDER ?? '').trim().toUpperCase() || stored.provider);
+    if (Object.keys(applied.values).length > 0) {
+      this.writeDotenv(env, applied.values);
+    }
+    return applied;
   }
 
   /** The providers ChatCLI can use right now, asked of ChatCLI itself. */

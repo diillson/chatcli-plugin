@@ -94,6 +94,18 @@ const en = {
   'providers.cancel': 'Cancel',
   'providers.stored': 'Stored in {0}, readable only by you. Variables exported in your shell take precedence over this file.',
   'providers.saved': '{0} is now the provider. Stored in {1}.',
+  'providers.project': 'This folder has its own .env ({0}), and it is the file ChatCLI loaded here, in place of the one below. What you save applies where no such file is in effect.',
+  'providers.model': 'Model',
+  'providers.modelHint': 'empty uses the default of the provider',
+  'providers.maxTokens': 'Most tokens in an answer',
+  'providers.maxTokensHint': 'empty uses the default of the model',
+  'providers.keep': 'already stored; leave empty to keep it',
+  'providers.exported': 'exported by your shell; leave empty to keep using it',
+  'providers.inUse': 'In use now: {0} · {1}',
+  'providers.pinned': 'Set by `{0}` in the settings file of the terminal; change it there.',
+  'providers.shadowed': 'Your shell exports {0}, and for ChatCLI what the shell exports wins over this file. What you save here takes effect once that line is changed or removed in the startup file of the shell (.zshrc, .bashrc, …).',
+  'settings.notStored': 'The provider settings of the terminal could not be stored for ChatCLI: {0}',
+  'settings.skipped': 'The provider in use has no setting for: {0}. That part of the settings of the terminal was left out.',
   'update.available': 'ChatCLI {0} is available.',
   'update.now': 'Update now',
   'update.updating': 'Updating ChatCLI to {0}…',
@@ -209,6 +221,18 @@ const pt: Record<MessageKey, string> = {
   'providers.cancel': 'Cancelar',
   'providers.stored': 'Guardado em {0}, legível só por você. Variáveis exportadas no seu shell prevalecem sobre este arquivo.',
   'providers.saved': '{0} agora é o provedor. Guardado em {1}.',
+  'providers.project': 'Esta pasta tem o seu próprio .env ({0}), e foi ele que o ChatCLI carregou aqui, no lugar do arquivo abaixo. O que você salvar vale onde não houver um arquivo assim em vigor.',
+  'providers.model': 'Modelo',
+  'providers.modelHint': 'vazio usa o padrão do provedor',
+  'providers.maxTokens': 'Máximo de tokens por resposta',
+  'providers.maxTokensHint': 'vazio usa o padrão do modelo',
+  'providers.keep': 'já guardada; deixe vazio para manter',
+  'providers.exported': 'exportada pelo seu shell; deixe vazio para continuar usando',
+  'providers.inUse': 'Em uso agora: {0} · {1}',
+  'providers.pinned': 'Definido por `{0}` no arquivo de configuração do terminal; altere lá.',
+  'providers.shadowed': 'O seu shell exporta {0}, e para o ChatCLI o que o shell exporta prevalece sobre este arquivo. O que você salvar aqui passa a valer quando essa linha for alterada ou removida no arquivo de inicialização do shell (.zshrc, .bashrc, …).',
+  'settings.notStored': 'Não foi possível guardar para o ChatCLI as opções de provedor do terminal: {0}',
+  'settings.skipped': 'O provedor em uso não tem opção para: {0}. Essa parte da configuração do terminal ficou de fora.',
   'update.available': 'O ChatCLI {0} está disponível.',
   'update.now': 'Atualizar agora',
   'update.updating': 'Atualizando o ChatCLI para {0}…',
@@ -250,6 +274,20 @@ export function resolveLocale(
     return terminalLanguage as Locale;
   }
   return (systemLanguage ?? '').toLowerCase().startsWith('pt') ? 'pt' : 'en';
+}
+
+/**
+ * The language someone chose, in the plugin's settings or in the terminal's:
+ * null when nothing was chosen and the system's language is all there is.
+ */
+export function chosenLocale(setting: 'auto' | Locale, terminalLanguage?: unknown): Locale | null {
+  if (setting !== 'auto') {
+    return setting;
+  }
+  if (typeof terminalLanguage === 'string' && Object.prototype.hasOwnProperty.call(catalogs, terminalLanguage)) {
+    return terminalLanguage as Locale;
+  }
+  return null;
 }
 
 export function setLocale(locale: Locale): void {

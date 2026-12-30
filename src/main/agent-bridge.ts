@@ -6,7 +6,9 @@ import type {ChildProcess, SpawnOptions} from 'node:child_process';
 import {homedir} from 'node:os';
 
 import type {PluginConfig} from '../shared/config.ts';
-import type {AgentStatus, PermissionOutcome, SetupOp, ToMain, ToRenderer} from '../shared/protocol.ts';
+import type {Locale} from '../shared/i18n.ts';
+import {agentDotenv, agentExtensions} from '../shared/protocol.ts';
+import type {ActiveDotenv, AgentStatus, PermissionOutcome, SetupOp, ToMain, ToRenderer} from '../shared/protocol.ts';
 
 import {AcpClient} from './acp-client.ts';
 import type {RpcError} from './acp-client.ts';
@@ -18,8 +20,11 @@ export interface BridgeDeps {
   getConfig: () => PluginConfig;
   version: string;
   spawn?: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
-  environment?: () => Promise<Record<string, string>>;
+  /** `fresh` asks for the shell's startup files to be read again. */
+  environment?: (fresh?: boolean) => Promise<Record<string, string>>;
   setup?: SetupService;
+  /** The language chosen for the panel, when one was chosen rather than taken from the system. */
+  language?: () => Locale | null;
 }
 
 /**
@@ -49,6 +54,8 @@ export class AgentBridge {
   private generation = 0;
   private nextPermission = 1;
   private readonly permissions = new Map<string, unknown>();
+  /** The variables file the running agent said it loaded. */
+  private dotenv: ActiveDotenv | undefined;
 
   constructor(deps: BridgeDeps) {
     this.deps = deps;
@@ -65,7 +72,7 @@ export class AgentBridge {
         if (message.restart) {
           this.stop(true);
         }
-        void this.start(message.cwd);
+        void this.start(message.cwd, message.restart === true);
         break;
       case 'stop':
         this.stop();
@@ -91,6 +98,7 @@ export class AgentBridge {
     this.starting = null;
     const client = this.client;
     this.client = null;
+    this.dotenv = undefined;
     this.permissions.clear();
     client?.removeAllListeners();
     client?.close();
@@ -106,14 +114,14 @@ export class AgentBridge {
     this.deps.send({t: 'status', status});
   }
 
-  private start(cwd: string | undefined): Promise<void> {
+  private start(cwd: string | undefined, fresh = false): Promise<void> {
     if (this.status.state === 'ready' || this.starting) {
       this.deps.send({t: 'status', status: this.status});
       return this.starting ?? Promise.resolve();
     }
     const generation = ++this.generation;
     this.setStatus({state: 'starting'});
-    this.starting = this.launch(generation, cwd).finally(() => {
+    this.starting = this.launch(generation, cwd, fresh).finally(() => {
       if (this.generation === generation) {
         this.starting = null;
       }
@@ -121,9 +129,10 @@ export class AgentBridge {
     return this.starting;
   }
 
-  private async launch(generation: number, cwd: string | undefined): Promise<void> {
+  private async launch(generation: number, cwd: string | undefined, fresh = false): Promise<void> {
     const config = this.deps.getConfig();
-    const env = {...(await (this.deps.environment ?? shellEnvironment)()), ...config.env};
+    // An agent started anew sees what the shell's startup files export now.
+    const env = {...(await (this.deps.environment ?? shellEnvironment)(fresh)), ...config.env};
     if (this.generation !== generation) {
       return;
     }
@@ -131,6 +140,26 @@ export class AgentBridge {
     if (!binary) {
       this.setStatus({state: 'error', code: 'not-found', detail: config.binary});
       return;
+    }
+    // The provider, model and token limit named in the terminal's settings go
+    // to the file ChatCLI reads, the one place every ChatCLI gets them from.
+    const setup = this.deps.setup ?? sharedSetup;
+    let skipped: string[] = [];
+    let settingsError: string | undefined;
+    try {
+      const applied = setup.applyTuning({provider: config.provider, model: config.model, maxTokens: config.maxTokens}, env);
+      skipped = applied.skipped;
+      // The shell may export the same variables, and for ChatCLI what is
+      // exported wins over the file: the settings are given to this agent
+      // both ways, so that they hold here whatever the shell says.
+      Object.assign(env, applied.values);
+    } catch (err) {
+      settingsError = (err as Error).message;
+    }
+    // A language chosen for the panel is the agent's too, unless ChatCLI was given its own.
+    const language = this.deps.language?.();
+    if (language && !env.CHATCLI_LANG && !setup.fileSets(env, 'CHATCLI_LANG')) {
+      env.CHATCLI_LANG = language === 'pt' ? 'pt-BR' : 'en';
     }
     const workdir = directoryExists(cwd) ? cwd : homedir();
     let child: ChildProcess;
@@ -189,11 +218,16 @@ export class AgentBridge {
       if (this.client !== client) {
         return;
       }
+      this.dotenv = agentDotenv(result);
       this.setStatus({
         state: 'ready',
         agentName: result?.agentInfo?.name ?? 'chatcli',
         agentVersion: result?.agentInfo?.version ?? '',
-        cwd: workdir
+        cwd: workdir,
+        extensions: agentExtensions(result),
+        ...(this.dotenv ? {dotenv: this.dotenv} : {}),
+        ...(skipped.length > 0 ? {skipped} : {}),
+        ...(settingsError ? {settingsError} : {})
       });
     } catch (err) {
       if (this.client !== client) {
@@ -214,6 +248,11 @@ export class AgentBridge {
     try {
       const config = this.deps.getConfig();
       const env = {...(await (this.deps.environment ?? shellEnvironment)()), ...config.env};
+      // What is stored goes to the file the running ChatCLI loaded, wherever
+      // its own settings put it. A project's file is the exception: it is
+      // reported, never written.
+      const active = this.dotenv;
+      const stored = active && active.path !== '' && active.origin !== 'workdir' ? {...env, CHATCLI_DOTENV: active.path} : env;
       const binary = () => {
         const found = findBinary(config.binary, {env});
         if (!found) {
@@ -227,7 +266,7 @@ export class AgentBridge {
           result = {
             canInstall: setup.canInstall(),
             installPath: setup.installPath(),
-            dotenvPath: setup.dotenvPath(env),
+            dotenvPath: setup.dotenvPath(stored),
             command: terminalCommand(config.binary, env)
           };
           break;
@@ -238,7 +277,10 @@ export class AgentBridge {
           result = await setup.providers(binary(), env);
           break;
         case 'save':
-          result = {file: setup.saveProvider(request.provider, request.values, request.login, env)};
+          result = {file: setup.saveProvider(request.provider, request.values, request.login, stored, request.tuning)};
+          break;
+        case 'stored':
+          result = {...setup.stored(stored), ...(active && active.origin === 'workdir' && active.exists ? {projectFile: active.path} : {})};
           break;
         case 'check-update':
           result = await setup.checkUpdate(request.current, request.force === true);

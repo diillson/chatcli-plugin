@@ -45,7 +45,8 @@ if (!process.env.E2E_REAL_HOME) {
   writeFileSync(join(home, '.zshrc'), 'PS1="e2e %% "\n');
   writeFileSync(join(home, '.bash_profile'), 'PS1="e2e $ "\n');
 }
-const fakeBinary = agentWrapper(join(side, 'bin'), join(root, 'test', 'fixtures', 'fake-agent.mjs'));
+// The scripted agent answers as a ChatCLI that completes and lists models does.
+const fakeBinary = agentWrapper(join(side, 'bin'), join(root, 'test', 'fixtures', 'fake-agent.mjs'), {FAKE_AGENT_EXTENSIONS: '1'});
 
 let hyper;
 let shotNumber = 0;
@@ -104,6 +105,18 @@ async function slashCommands() {
     await until(`document.querySelector('.chatcli-input textarea').value === '/switch '`, 'the completion');
     await evaluate(`(() => { const el = document.querySelector('.chatcli-input textarea'); el.select(); })()`);
     await send('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8});
+  });
+  await step('what follows a command is suggested too', async () => {
+    await evaluate(`document.querySelector('.chatcli-input textarea').focus()`);
+    await send('Input.insertText', {text: '/session l'});
+    const names = `[...document.querySelectorAll('.chatcli-suggest-item b')].map((b) => b.textContent).sort().join(',')`;
+    await until(`${names} === 'list,load'`, 'the subcommands that start with l');
+    await shot('subcommands');
+    await send('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
+    await until(`/^\\/session (list|load) $/.test(document.querySelector('.chatcli-input textarea').value)`, 'the subcommand to be completed');
+    await evaluate(`(() => { const el = document.querySelector('.chatcli-input textarea'); el.select(); })()`);
+    await send('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8});
+    await until(`!document.querySelector('.chatcli-suggest-item')`, 'the suggestions to go');
   });
 }
 
@@ -275,6 +288,9 @@ async function run() {
       if (!(await text('.chatcli-setup')).includes('/auth login anthropic')) {
         throw new Error('the sign-in steps are missing');
       }
+      // The model in use and the models the provider has come from ChatCLI.
+      await until(`document.querySelector('.chatcli-setup').textContent.includes('gpt-test')`, 'the provider and model in use');
+      await until(`!!document.querySelector('.chatcli-setup input[list="chatcli-models"]')`, 'the model field');
       await shot('providers');
       await click('.chatcli-cancel');
       await until(`!document.querySelector('.chatcli-setup')`, 'the card to close');

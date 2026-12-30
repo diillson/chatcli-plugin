@@ -13,7 +13,7 @@ import {terminalCommand} from '../src/main/agent-bridge.ts';
 import {SetupError, SetupService} from '../src/main/setup.ts';
 import type {HttpResponse} from '../src/main/setup.ts';
 import {createHash} from 'node:crypto';
-import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {integrationEnv, planIntegration} from '../src/main/shell-integration.ts';
@@ -485,5 +485,174 @@ test('setup: providers, the latest version and the update are asked of ChatCLI a
     assert.deepEqual(await fx.service.update('/bin/chatcli', {}), {ok: true, version: '1.250.0', output: 'Updated\n  done'});
   } finally {
     fx.done();
+  }
+});
+
+test('setup: the variables file is found the way ChatCLI finds it', () => {
+  const fx = setupFixture();
+  try {
+    const own = join(fx.home, '.chatcli', '.env');
+    // Nothing exists yet: a new file goes to ChatCLI's own directory.
+    assert.equal(fx.service.dotenvPath({}), own);
+    // Only the one in the home exists: that is the one ChatCLI loads.
+    writeFileSync(join(fx.home, '.env'), 'A=1\n');
+    assert.equal(fx.service.dotenvPath({}), join(fx.home, '.env'));
+    // ChatCLI's own directory comes first once it has one.
+    fx.service.saveProvider('XAI', {XAI_API_KEY: 'k'}, false, {CHATCLI_DOTENV: own});
+    assert.equal(fx.service.dotenvPath({}), own);
+    // A moved state directory moves its .env with it.
+    assert.equal(fx.service.dotenvPath({CHATCLI_STATE_DIR: '~/state'}), join(fx.home, '.env'));
+    mkdirSync(join(fx.home, 'state'));
+    writeFileSync(join(fx.home, 'state', '.env'), 'A=1\n');
+    assert.equal(fx.service.dotenvPath({CHATCLI_STATE_DIR: '~/state'}), join(fx.home, 'state', '.env'));
+    assert.equal(fx.service.dotenvPath({CHATCLI_STATE_DIR: join(fx.home, 'state')}), join(fx.home, 'state', '.env'));
+    // The file named outright wins over all of them, even before it exists.
+    assert.equal(fx.service.dotenvPath({CHATCLI_DOTENV: join(fx.home, 'not-yet.env'), CHATCLI_STATE_DIR: '~/state'}), join(fx.home, 'not-yet.env'));
+    assert.equal(fx.service.dotenvPath({CHATCLI_DOTENV: '  ~/x.env  '}), join(fx.home, 'x.env'));
+    // The home is the one ChatCLI is started with, when the environment names one.
+    const other = join(fx.home, 'other-home');
+    assert.equal(fx.service.dotenvPath({HOME: other}), join(other, '.chatcli', '.env'));
+    assert.equal(fx.service.dotenvPath({HOME: other, CHATCLI_DOTENV: '~/x.env'}), join(other, 'x.env'));
+  } finally {
+    fx.done();
+  }
+});
+
+test('setup: what is stored is read back without its secrets, and a save keeps what it does not name', () => {
+  const fx = setupFixture();
+  try {
+    const file = join(fx.home, '.chatcli', '.env');
+    mkdirSync(join(fx.home, '.chatcli'));
+    const before = '# mine\nLLM_PROVIDER=openai\nexport OPENAI_API_KEY="sk-old"\nOPENAI_MODEL=gpt-a\nOTHER=keep me\n\nXAI_API_KEY=\n';
+    writeFileSync(file, before);
+
+    const stored = fx.service.stored({OPENAI_MODEL: 'gpt-shell', OPENAI_API_KEY: 'sk-old'});
+    assert.equal(stored.file, file);
+    assert.equal(stored.provider, 'OPENAI');
+    assert.deepEqual(stored.set.sort(), ['LLM_PROVIDER', 'OPENAI_API_KEY', 'OPENAI_MODEL']);
+    // The key is reported as present; its value stays in the file.
+    assert.deepEqual(stored.values, {LLM_PROVIDER: 'openai', OPENAI_MODEL: 'gpt-a'});
+    assert.ok(!JSON.stringify(stored).includes('sk-old'));
+    // The shell says another model: it wins over the file, and the card says so.
+    assert.deepEqual(stored.shadowed, ['OPENAI_MODEL']);
+    assert.deepEqual(stored.exported.sort(), ['OPENAI_API_KEY', 'OPENAI_MODEL']);
+    assert.deepEqual(stored.exportedValues, {OPENAI_MODEL: 'gpt-shell'});
+    // A key that only the shell exports is a key all the same: nothing asks for it again.
+    assert.deepEqual(fx.service.stored({XAI_API_KEY: 'xai-shell'}).exported, ['XAI_API_KEY']);
+    assert.ok(!JSON.stringify(fx.service.stored({XAI_API_KEY: 'xai-shell'})).includes('xai-shell'));
+    fx.service.saveProvider('XAI', {}, false, {XAI_API_KEY: 'xai-shell'});
+    assert.ok(!readFileSync(file, 'utf8').includes('xai-shell'));
+    fx.service.saveProvider('OPENAI', {}, false, {});
+    assert.equal(fx.service.fileSets({}, 'OPENAI_MODEL'), true);
+    assert.equal(fx.service.fileSets({}, 'XAI_API_KEY'), false);
+
+    // The key was left empty: the stored one stays. The model changes, the limit is new.
+    fx.service.saveProvider('OPENAI', {OPENAI_API_KEY: ''}, false, {}, {model: 'gpt-b', maxTokens: 4096});
+    assert.equal(
+      readFileSync(file, 'utf8'),
+      '# mine\nLLM_PROVIDER=OPENAI\nexport OPENAI_API_KEY="sk-old"\nOPENAI_MODEL=gpt-b\nOTHER=keep me\n\nXAI_API_KEY=\nOPENAI_MAX_TOKENS=4096\n'
+    );
+    // Emptied, the model and the limit go back to ChatCLI's defaults; absent, they stay.
+    fx.service.saveProvider('OPENAI', {}, false, {}, {model: '', maxTokens: 0});
+    assert.equal(readFileSync(file, 'utf8'), '# mine\nLLM_PROVIDER=OPENAI\nexport OPENAI_API_KEY="sk-old"\nOTHER=keep me\n\nXAI_API_KEY=\n');
+    fx.service.saveProvider('OPENAI', {}, false, {}, {model: 'gpt-c'});
+    fx.service.saveProvider('OPENAI', {}, false, {}, {});
+    assert.match(readFileSync(file, 'utf8'), /OPENAI_MODEL=gpt-c\n$/);
+    // A provider with no key stored still needs one.
+    assert.throws(() => fx.service.saveProvider('XAI', {}, false, {}), (err: SetupError) => err.code === 'fields' && err.message === 'XAI_API_KEY');
+    assert.throws(() => fx.service.saveProvider('OPENAI', {}, false, {}, {model: 'two words'}), (err: SetupError) => err.code === 'fields' && err.message === 'OPENAI_MODEL');
+    assert.throws(() => fx.service.saveProvider('OPENAI', {}, false, {}, {maxTokens: -1}), (err: SetupError) => err.code === 'fields' && err.message === 'OPENAI_MAX_TOKENS');
+  } finally {
+    fx.done();
+  }
+});
+
+test('setup: the provider settings of the terminal are written only where the file says otherwise', () => {
+  const fx = setupFixture();
+  try {
+    const file = join(fx.home, '.chatcli', '.env');
+    // Nothing asked: nothing written, not even the file.
+    assert.deepEqual(fx.service.applyTuning({provider: '', model: '', maxTokens: 0}, {}), {values: {}, skipped: []});
+    assert.equal(existsSync(file), false);
+
+    assert.deepEqual(fx.service.applyTuning({provider: 'CLAUDEAI', model: 'claude-test', maxTokens: 8192}, {}), {
+      values: {LLM_PROVIDER: 'CLAUDEAI', ANTHROPIC_MODEL: 'claude-test', ANTHROPIC_MAX_TOKENS: '8192'},
+      skipped: []
+    });
+    assert.equal(readFileSync(file, 'utf8'), 'LLM_PROVIDER=CLAUDEAI\nANTHROPIC_MODEL=claude-test\nANTHROPIC_MAX_TOKENS=8192\n');
+    // The same again leaves the file untouched.
+    const written = statSync(file).mtimeMs;
+    fx.service.applyTuning({provider: 'CLAUDEAI', model: 'claude-test', maxTokens: 8192}, {});
+    assert.equal(statSync(file).mtimeMs, written);
+    // Only a model: it belongs to the provider the file already names.
+    fx.service.applyTuning({provider: '', model: 'claude-other', maxTokens: 0}, {});
+    assert.equal(readFileSync(file, 'utf8'), 'LLM_PROVIDER=CLAUDEAI\nANTHROPIC_MODEL=claude-other\nANTHROPIC_MAX_TOKENS=8192\n');
+    // A provider with no token limit of its own: that part is reported, the rest applied.
+    assert.deepEqual(fx.service.applyTuning({provider: 'DEVIN', model: 'devin-test', maxTokens: 100}, {}).skipped, ['maxTokens']);
+    assert.match(readFileSync(file, 'utf8'), /^LLM_PROVIDER=DEVIN\n/);
+    assert.match(readFileSync(file, 'utf8'), /DEVIN_MODEL=devin-test\n$/);
+    // The shell exports another provider: a model alone belongs to that one, the one ChatCLI boots on.
+    assert.deepEqual(fx.service.applyTuning({provider: '', model: 'gpt-x', maxTokens: 0}, {LLM_PROVIDER: 'openai'}).values, {OPENAI_MODEL: 'gpt-x'});
+  } finally {
+    fx.done();
+  }
+});
+
+test('bridge: the settings reach the variables file before the agent starts, and the agent says what it supports', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'cc-bridge-'));
+  try {
+    const sent: ToRenderer[] = [];
+    let seen: Record<string, string | undefined> = {};
+    const file = join(home, 'custom.env');
+    const bridge = new AgentBridge({
+      send: (message) => void sent.push(message),
+      getConfig: () => ({...defaultConfig, binary: process.execPath, provider: 'XAI', model: 'grok-test'}),
+      version: 'test',
+      // The shell exports another provider and model: the settings still hold for this agent.
+      environment: async () => ({PATH: process.env.PATH ?? '', LLM_PROVIDER: 'OPENAI', XAI_MODEL: 'grok-shell', CHATCLI_DOTENV: file, FAKE_AGENT_EXTENSIONS: '1', FAKE_AGENT_DOTENV: file, FAKE_AGENT_DOTENV_ORIGIN: 'CHATCLI_DOTENV'}),
+      setup: new SetupService({home, platform: 'linux', arch: 'x64'}),
+      language: () => 'pt',
+      spawn: (command, _args, spawnOptions) => {
+        // Written before the agent exists: it boots on these values.
+        assert.equal(readFileSync(file, 'utf8'), 'LLM_PROVIDER=XAI\nXAI_MODEL=grok-test\n');
+        seen = spawnOptions.env as Record<string, string | undefined>;
+        return spawn(command, [fakeAgent], spawnOptions);
+      }
+    });
+    bridges.push(bridge);
+    // Not in the directory that is removed at the end: on Windows a process holds its own.
+    bridge.handle({t: 'start', cwd: process.cwd()});
+    const deadline = Date.now() + 10000;
+    while (!sent.some(isStatus('ready')) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const ready = sent.find(isStatus('ready'));
+    assert.ok(ready && ready.t === 'status');
+    assert.deepEqual(ready.status.extensions, {complete: true, models: true});
+    assert.deepEqual(ready.status.dotenv, {path: file, origin: 'CHATCLI_DOTENV', exists: true});
+    // The language chosen for the panel is the agent's, as nothing else chose one.
+    assert.equal(seen.CHATCLI_LANG, 'pt-BR');
+    assert.deepEqual([seen.LLM_PROVIDER, seen.XAI_MODEL], ['XAI', 'grok-test']);
+
+    bridge.handle({t: 'setup', id: 7, request: {op: 'stored'}});
+    while (!sent.some((m) => m.t === 'response' && m.id === 7) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const stored = sent.find((m) => m.t === 'response' && m.id === 7);
+    assert.ok(stored && stored.t === 'response');
+    assert.deepEqual(stored.result, {
+      file,
+      provider: 'XAI',
+      set: ['LLM_PROVIDER', 'XAI_MODEL'],
+      values: {LLM_PROVIDER: 'XAI', XAI_MODEL: 'grok-test'},
+      exported: ['LLM_PROVIDER', 'XAI_MODEL'],
+      exportedValues: {LLM_PROVIDER: 'OPENAI', XAI_MODEL: 'grok-shell'},
+      shadowed: ['LLM_PROVIDER', 'XAI_MODEL']
+    });
+  } finally {
+    for (const bridge of bridges.splice(0)) {
+      bridge.stop(true);
+    }
+    rmSync(home, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
   }
 });

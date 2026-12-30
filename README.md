@@ -25,7 +25,9 @@ the window.
 - **Agent panel.** A side panel with the full ChatCLI agent (coder, chat and
   agent modes): streamed answers, tool calls, the plan, permission prompts for
   sensitive actions, cancel, and every slash command ChatCLI exposes
-  (`/switch`, `/model`, `/session`, …) with completion.
+  (`/switch`, `/model`, `/session`, …). The message box completes as you type:
+  the command, then its subcommands, flags and values, and the `@` commands
+  (`@file` with its paths, `@command`) anywhere in a message.
 - **Setup guide.** On a machine without ChatCLI the panel shows how to install
   and configure it, with the commands one click away from the terminal.
 - **Code you can run.** Shell code blocks in an answer have *Copy*, *Insert*
@@ -101,8 +103,26 @@ The panel takes care of the agent it talks to:
   commands are offered too, with a **Run** button.
 - **Provider.** With no model provider configured, the panel asks for one of
   the fifteen ChatCLI supports: an account sign-in (Anthropic, OpenAI, GitHub
-  Copilot) or an API key, stored in `~/.chatcli/.env` with access for you only.
-  The ⚙ button and **ChatCLI → Model Provider…** change it later.
+  Copilot) or an API key, stored in ChatCLI's own `.env` with access for you
+  only. The ⚙ button and **ChatCLI → Model Provider…** change it later.
+- **Model and limits.** The same card sets the model of the provider (with the
+  list ChatCLI knows for it) and the most tokens of an answer. It opens on what
+  is already stored: the provider and model in use, and a key that is already
+  there is kept when its field is left empty.
+- **One place for it all.** What the card saves goes to the `.env` file ChatCLI
+  reads, the same one `chatcli` uses in the terminal, changing only the lines
+  it sets and leaving every other line as it is. The file is found the way
+  ChatCLI finds it: the one `CHATCLI_DOTENV` names, else `.env` in ChatCLI's
+  directory (`~/.chatcli`, or the one `CHATCLI_STATE_DIR` names), else
+  `~/.env`. API keys are never written to the terminal's config file.
+- **Variables exported by your shell.** The agent starts with what your
+  shell's startup files export (`.zshrc`, `.zprofile`, `.bashrc`, …), so a key
+  or a model exported there works with nothing stored: the card shows the key
+  as present and does not ask for it. For ChatCLI an exported variable wins
+  over the `.env` file, and the card says so when what you are saving would be
+  overridden. A new conversation (＋) reads those files again. A variable
+  exported by hand in one terminal tab belongs to that tab only: `chatcli` run
+  there sees it, the panel does not.
 - **Updates.** When a newer ChatCLI is released, the panel runs ChatCLI's own
   updater (`chatcli update`), through the channel it was installed by. A
   conversation under way keeps its agent. `"autoUpdate": false` turns this
@@ -126,7 +146,8 @@ The commands are `chatcli:toggle-panel`, `chatcli:ask-command`,
 `chatcli:copy-last-output` and `chatcli:new-chat`.
 
 In the panel: Enter sends, Shift+Enter breaks the line, Esc stops a running
-request or closes the panel, `/` lists commands.
+request or closes the panel, `/` lists commands. While suggestions show, Tab
+completes the highlighted one and the arrows move through them.
 
 ## Settings
 
@@ -143,7 +164,16 @@ Under `config.chatcli` in `chatty.json` or `hyper.json`. Every key is optional.
 | `blockActions` | `true` | Draw the bar and chip on finished commands |
 | `maxContextLines` | `300` | Most output lines of a command sent to the agent (the end is kept) |
 | `autoUpdate` | `true` | Update ChatCLI with its own updater when a newer release exists; `false` only tells you about it |
+| `provider` | `""` | Model provider ChatCLI answers with (`OPENAI`, `CLAUDEAI`, `GOOGLEAI`, …); empty leaves the choice to the panel's card |
+| `model` | `""` | Model of that provider; empty leaves the choice to the card |
+| `maxTokens` | `0` | Most tokens of an answer; `0` leaves the choice to the card |
 | `locale` | `"auto"` | Language of the panel and its menu: `en`, `pt`, or `auto` to follow the terminal's language (Chatty's **Language** menu) and, without one, the system |
+
+`provider`, `model` and `maxTokens` are written to ChatCLI's `.env` each time
+the agent starts, so the terminal's config file, the panel and `chatcli` in the
+terminal agree; the card then shows them as fixed. Leave them out to choose in
+the card. A language chosen for the panel (`locale`, or Chatty's **Language**
+menu) is also the agent's, unless `CHATCLI_LANG` is set for ChatCLI.
 
 ## How it works
 

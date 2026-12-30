@@ -63,7 +63,11 @@ stores the choice in `~/.chatcli/.env`, readable only by you (or in the file
 `$CHATCLI_DOTENV` names), and restarts the agent on it.
 
 The ⚙ button at the top of the panel, or **ChatCLI → Model Provider…** in the
-menu, opens the same card later to change provider.
+menu, opens the same card later to change provider. It opens on what is stored
+and in use, and also sets the model of the provider and the most tokens of an
+answer; a key that is already stored is kept when its field is left empty:
+
+![The card opened on what is stored](img/en/model.png)
 
 **Updates.** Each time the panel connects, it checks whether a newer ChatCLI
 was released and runs ChatCLI's own updater (`chatcli update`), which updates
@@ -160,6 +164,30 @@ press `Tab` or `Enter` to complete:
 They are the same commands as in ChatCLI itself: `/switch` and `/model` to
 change provider and model, `/session` to save and load conversations, `/cost`,
 `/compact`, and the rest.
+
+Keep typing after a command and the panel follows you: its subcommands, each
+with what it does, then its flags and values. `Tab` completes the highlighted
+suggestion.
+
+![The subcommands of /session](img/en/subcommands.png)
+
+![The flags of /switch](img/en/flags.png)
+
+The `@` commands complete anywhere in a message; `@file` goes on to the files
+of the directory the agent works in:
+
+![@file completing the files of a folder](img/en/at-file.png)
+
+`@command <command>` runs a shell command in the agent's directory. The panel
+asks first, and the output stays in the conversation for the questions that
+follow:
+
+![@command asks before it runs](img/en/at-command-permission.png)
+
+![The output of the command in the conversation](img/en/at-command.png)
+
+Completing past the command name and `@command` need a ChatCLI newer than
+1.248.1.
 
 The selector at the top of the panel changes the mode:
 

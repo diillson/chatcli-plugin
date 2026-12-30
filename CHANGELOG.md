@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/diillson/chatcli-plugin/compare/v0.5.0...v0.5.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **agent:** follow the system language when the shell names none ([#14](https://github.com/diillson/chatcli-plugin/issues/14)) ([1931693](https://github.com/diillson/chatcli-plugin/commit/1931693c4b0733d9cea76e320616c6a276a06686))
+
 ## [0.5.0](https://github.com/diillson/chatcli-plugin/compare/v0.4.0...v0.5.0) (2026-12-30)
 
 

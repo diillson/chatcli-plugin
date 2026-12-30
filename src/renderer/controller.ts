@@ -27,7 +27,7 @@ import {isNewer} from '../shared/release.ts';
 
 import {parseModelCatalog} from '../shared/providers.ts';
 import type {ModelCatalog} from '../shared/providers.ts';
-import {noCompletion, parseCompletion} from './completion.ts';
+import {leadsWithCommand, noCompletion, parseCompletion} from './completion.ts';
 import type {Completion} from './completion.ts';
 import {addItem, applyModes, applyUpdate, emptyConversation, extractCommand} from './conversation.ts';
 import type {Conversation} from './conversation.ts';
@@ -820,8 +820,8 @@ export class Controller {
     try {
       const sessionId = await this.ensureSession();
       const prompt: unknown[] = [];
-      // A slash command must be the first thing the agent reads.
-      const isCommand = trimmed.startsWith('/');
+      // A command must be the first thing the agent reads: nothing goes before it.
+      const isCommand = leadsWithCommand(trimmed);
       const context = this.terminalContext();
       if (!isCommand && context !== '' && context !== this.contextSent) {
         this.contextSent = context;

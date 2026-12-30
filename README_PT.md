@@ -179,7 +179,9 @@ que o agente inicia, para que o arquivo de configuração do terminal, o painel 
 o `chatcli` no terminal concordem; o cartão passa a mostrá-los como fixos.
 Deixe-os de fora para escolher no cartão. Um idioma escolhido para o painel
 (`locale`, ou o menu **Idioma** do Chatty) também é o do agente, a menos que
-`CHATCLI_LANG` esteja definido para o ChatCLI.
+`CHATCLI_LANG` esteja definido para o ChatCLI. Sem idioma escolhido, o agente
+segue o `LANG`/`LC_ALL` que o seu shell exporta e, quando o shell não indica
+idioma (terminal aberto pela área de trabalho), o do sistema.
 
 ## Como funciona
 

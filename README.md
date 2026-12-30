@@ -173,7 +173,9 @@ Under `config.chatcli` in `chatty.json` or `hyper.json`. Every key is optional.
 the agent starts, so the terminal's config file, the panel and `chatcli` in the
 terminal agree; the card then shows them as fixed. Leave them out to choose in
 the card. A language chosen for the panel (`locale`, or Chatty's **Language**
-menu) is also the agent's, unless `CHATCLI_LANG` is set for ChatCLI.
+menu) is also the agent's, unless `CHATCLI_LANG` is set for ChatCLI. With none
+chosen, the agent follows the `LANG`/`LC_ALL` your shell exports and, when the
+shell names no language (a terminal opened from the desktop), the system's.
 
 ## How it works
 

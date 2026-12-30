@@ -29,6 +29,7 @@ interface HyperApp {
   config: {getConfig(): Record<string, unknown>};
   getWindows(): Set<HyperWindow>;
   getLocale(): string;
+  getPreferredSystemLanguages?(): string[];
   on(event: 'before-quit', listener: () => void): void;
   removeListener(event: 'before-quit', listener: () => void): void;
 }
@@ -66,8 +67,25 @@ function terminalLanguage(): unknown {
   }
 }
 
+/** The language set in the system: the first of the user's preferences, else the one the app runs in. */
+function systemLanguage(): string | undefined {
+  try {
+    const preferred = app?.getPreferredSystemLanguages?.()[0];
+    if (preferred) {
+      return preferred;
+    }
+  } catch {
+    // An Electron without the list: the app's own locale below.
+  }
+  try {
+    return app?.getLocale() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function applyLocale(): void {
-  setLocale(resolveLocale(config().locale, app?.getLocale(), terminalLanguage()));
+  setLocale(resolveLocale(config().locale, systemLanguage(), terminalLanguage()));
 }
 
 function stopAll(): void {
@@ -101,7 +119,13 @@ export function onWindow(win: HyperWindow): void {
       win.rpc.emit(CH_TO_RENDERER, message);
     }
   };
-  const bridge = new AgentBridge({send, getConfig: config, version, language: () => chosenLocale(config().locale, terminalLanguage())});
+  const bridge = new AgentBridge({
+    send,
+    getConfig: config,
+    version,
+    language: () => chosenLocale(config().locale, terminalLanguage()),
+    systemLanguage
+  });
   const listener = ((message: ToMain) => bridge.handle(message)) as RpcListener;
   win.rpc.on(CH_TO_MAIN, listener);
   bridges.set(win, {bridge, listener});

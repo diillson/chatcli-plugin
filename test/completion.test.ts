@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import {leadsWithCommand} from '../src/renderer/completion.ts';
 import {applySuggestion, hintSuggestions, hintWords, isTyped, narrow, parseCompletion, rootSuggestions, wantsCompletion} from '../src/renderer/completion.ts';
 
 const commands = [
@@ -90,4 +91,13 @@ test('completion: an earlier answer is narrowed while the same word grows', () =
   assert.deepEqual(narrow('/session l', answer, '/session load x').items, []);
   assert.deepEqual(narrow('/session l', answer, '/switch l').items, []);
   assert.deepEqual(narrow('/session l', answer, '/session ').items.length, 2);
+});
+
+test('completion: a slash command and @command lead a message, other @ commands are part of it', () => {
+  for (const text of ['/session list', '/', '@command ls -la', '@command']) {
+    assert.equal(leadsWithCommand(text), true, text);
+  }
+  for (const text of ['hello', '@file a.txt explain', '@commander', 'run @command ls', 'see /tmp']) {
+    assert.equal(leadsWithCommand(text), false, text);
+  }
 });

@@ -138,3 +138,12 @@ export function narrow(line: string, completion: Completion, now: string): Compl
   const typed = word.toLowerCase();
   return {word, items: completion.items.filter((item) => item.text.toLowerCase().startsWith(typed))};
 }
+
+/**
+ * Whether a message is a command ChatCLI runs by itself, a slash command or
+ * `@command`: ChatCLI recognizes one only at the very start of what it
+ * receives, so the terminal's context is not sent ahead of it.
+ */
+export function leadsWithCommand(text: string): boolean {
+  return text.startsWith('/') || /^@command(\s|$)/.test(text);
+}

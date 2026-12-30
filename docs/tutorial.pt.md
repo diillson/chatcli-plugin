@@ -63,7 +63,11 @@ conectar** guarda a escolha em `~/.chatcli/.env`, legível só por você (ou no
 arquivo que `$CHATCLI_DOTENV` indicar), e reinicia o agente com ela.
 
 O botão ⚙ no topo do painel, ou **ChatCLI → Provedor de Modelo…** no menu,
-abre o mesmo cartão depois, para trocar de provedor.
+abre o mesmo cartão depois, para trocar de provedor. Ele abre com o que está
+guardado e em uso, e também define o modelo do provedor e o máximo de tokens
+por resposta; uma chave já guardada é mantida quando o campo fica vazio:
+
+![O cartão aberto com o que está guardado](img/pt/model.png)
 
 **Atualizações.** Cada vez que o painel conecta, ele verifica se saiu um
 ChatCLI mais novo e roda o atualizador do próprio ChatCLI (`chatcli update`),
@@ -161,6 +165,29 @@ filtrar e aperte `Tab` ou `Enter` para completar:
 São os mesmos comandos do próprio ChatCLI: `/switch` e `/model` para trocar de
 provedor e modelo, `/session` para salvar e carregar conversas, `/cost`,
 `/compact` e os demais.
+
+Continue digitando depois de um comando e o painel acompanha: os subcomandos,
+cada um com o que faz, depois as flags e os valores. `Tab` completa a sugestão
+destacada.
+
+![Os subcomandos de /session](img/pt/subcommands.png)
+
+![As flags de /switch](img/pt/flags.png)
+
+Os comandos com `@` completam em qualquer ponto da mensagem; o `@file` segue
+pelos arquivos do diretório em que o agente trabalha:
+
+![@file completando os arquivos de uma pasta](img/pt/at-file.png)
+
+`@command <comando>` executa um comando de shell no diretório do agente. O
+painel pergunta antes, e a saída fica na conversa para as perguntas seguintes:
+
+![O @command pergunta antes de executar](img/pt/at-command-permission.png)
+
+![A saída do comando na conversa](img/pt/at-command.png)
+
+Completar além do nome do comando e o `@command` precisam de um ChatCLI mais
+novo que o 1.248.1.
 
 O seletor no topo do painel troca o modo:
 

@@ -656,3 +656,52 @@ test('bridge: the settings reach the variables file before the agent starts, and
     rmSync(home, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
   }
 });
+
+test('bridge: with no language chosen the agent follows the system, unless the shell or ChatCLI names one', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'cc-lang-'));
+  try {
+    const startedWith = async (shell: Record<string, string>, options: {chosen?: 'en' | 'pt'; system?: string; dotenv?: string} = {}) => {
+      const file = join(home, 'lang.env');
+      writeFileSync(file, options.dotenv ?? '');
+      let seen: Record<string, string | undefined> | undefined;
+      const bridge = new AgentBridge({
+        send: () => {},
+        getConfig: () => ({...defaultConfig, binary: process.execPath}),
+        version: 'test',
+        environment: async () => ({PATH: process.env.PATH ?? '', CHATCLI_DOTENV: file, ...shell}),
+        setup: new SetupService({home, platform: 'linux', arch: 'x64'}),
+        language: () => options.chosen ?? null,
+        systemLanguage: () => ('system' in options ? options.system : 'pt-BR'),
+        spawn: (command, _args, spawnOptions) => {
+          seen = spawnOptions.env as Record<string, string | undefined>;
+          return spawn(command, [fakeAgent], spawnOptions);
+        }
+      });
+      bridges.push(bridge);
+      bridge.handle({t: 'start', cwd: process.cwd()});
+      const deadline = Date.now() + 10000;
+      while (!seen && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.ok(seen, 'the agent was started');
+      return seen.CHATCLI_LANG;
+    };
+    // A terminal opened from the desktop: the shell's startup files name no language.
+    assert.equal(await startedWith({}), 'pt-BR');
+    assert.equal(await startedWith({LANG: 'C.UTF-8'}), 'pt-BR');
+    assert.equal(await startedWith({LANG: 'pt_BR.UTF-8', LC_ALL: 'POSIX'}), 'pt-BR');
+    // The shell names one: ChatCLI reads it there, as it does when typed in the terminal.
+    assert.equal(await startedWith({LANG: 'en_US.UTF-8'}), undefined);
+    assert.equal(await startedWith({LANG: 'C', LC_ALL: 'de_DE.UTF-8'}), undefined);
+    // ChatCLI was given its own, exported or in its variables file.
+    assert.equal(await startedWith({CHATCLI_LANG: 'en'}), 'en');
+    assert.equal(await startedWith({}, {dotenv: 'CHATCLI_LANG=en\n'}), undefined);
+    // A language chosen for the panel comes before the system's.
+    assert.equal(await startedWith({LANG: 'en_US.UTF-8'}, {chosen: 'pt', system: 'en-US'}), 'pt-BR');
+    // Nothing usable from the system: ChatCLI decides alone.
+    assert.equal(await startedWith({}, {system: undefined}), undefined);
+    assert.equal(await startedWith({}, {system: 'pt-BR; rm'}), undefined);
+  } finally {
+    rmSync(home, {recursive: true, force: true});
+  }
+});

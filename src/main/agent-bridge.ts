@@ -25,6 +25,18 @@ export interface BridgeDeps {
   setup?: SetupService;
   /** The language chosen for the panel, when one was chosen rather than taken from the system. */
   language?: () => Locale | null;
+  /** The language set in the system, as a BCP 47 tag ("pt-BR"). */
+  systemLanguage?: () => string | undefined;
+}
+
+/**
+ * Whether the environment names a language ChatCLI would follow: it reads
+ * LC_ALL, then LANG. Unset, or the "C"/"POSIX" a shell started from the
+ * desktop is left with, names none.
+ */
+export function namesLanguage(env: Record<string, string>): boolean {
+  const name = (env.LC_ALL || env.LANG || '').split('.')[0];
+  return name !== '' && name !== 'C' && name !== 'POSIX';
 }
 
 /**
@@ -157,9 +169,17 @@ export class AgentBridge {
       settingsError = (err as Error).message;
     }
     // A language chosen for the panel is the agent's too, unless ChatCLI was given its own.
-    const language = this.deps.language?.();
-    if (language && !env.CHATCLI_LANG && !setup.fileSets(env, 'CHATCLI_LANG')) {
-      env.CHATCLI_LANG = language === 'pt' ? 'pt-BR' : 'en';
+    // With none chosen, the agent follows the system like the panel does: a
+    // terminal opened from the desktop gets no language from the shell's
+    // startup files, and ChatCLI would fall back to English.
+    if (!env.CHATCLI_LANG && !setup.fileSets(env, 'CHATCLI_LANG')) {
+      const language = this.deps.language?.();
+      const system = language || namesLanguage(env) ? undefined : this.deps.systemLanguage?.();
+      if (language) {
+        env.CHATCLI_LANG = language === 'pt' ? 'pt-BR' : 'en';
+      } else if (system && /^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$/.test(system)) {
+        env.CHATCLI_LANG = system;
+      }
     }
     const workdir = directoryExists(cwd) ? cwd : homedir();
     let child: ChildProcess;

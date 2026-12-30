@@ -53,8 +53,10 @@ class FakeSetup extends SetupService {
     this.installed = true;
     return this.installPath();
   }
-  override saveProvider(id: string, values: Record<string, string>, login: boolean) {
+  tuned: unknown[] = [];
+  override saveProvider(id: string, values: Record<string, string>, login: boolean, _env?: Record<string, string>, tuning?: unknown) {
     this.calls.push('save');
+    this.tuned.push(tuning);
     if (id === 'XAI' && !values.XAI_API_KEY) {
       throw new SetupError('fields', 'XAI_API_KEY');
     }
@@ -76,7 +78,7 @@ class FakeSetup extends SetupService {
   }
 }
 
-function setup(config: Partial<PluginConfig> = {}, missing = false) {
+function setup(config: Partial<PluginConfig> = {}, missing = false, agentEnv: Record<string, string> = {}) {
   const cfg = {...defaultConfig, binary: process.execPath, ...config};
   const machine = new FakeSetup();
   const listeners = new Set<(data: never) => void>();
@@ -86,7 +88,7 @@ function setup(config: Partial<PluginConfig> = {}, missing = false) {
     send: (message: ToRenderer) => setImmediate(() => listeners.forEach((l) => l(message as never))),
     getConfig: () => cfg,
     version: 'test',
-    environment: async () => ({PATH: process.env.PATH ?? ''}),
+    environment: async () => ({PATH: process.env.PATH ?? '', ...agentEnv}),
     setup: machine,
     spawn: (command, _args, options) => spawn(command, [fakeAgent], options)
   });
@@ -521,4 +523,49 @@ test('update: a conversation under way keeps its agent', async () => {
   assert.deepEqual(kinds(state), ['user', 'agent', 'notice']);
   const notice = state.conversation.items[2];
   assert.match(notice.kind === 'notice' ? notice.text : '', /^ChatCLI was updated to 10\.0\.0\. This conversation stays/);
+});
+
+test('a ChatCLI that completes is asked about the line; an older one is not', async () => {
+  const modern = setup({}, false, {FAKE_AGENT_EXTENSIONS: '1'});
+  modern.controller.open();
+  await modern.until((s) => s.hasSession, 'the session');
+  assert.deepEqual(modern.controller.getState().status.extensions, {complete: true, models: true});
+  assert.deepEqual(await modern.controller.complete('/session l'), {
+    word: 'l',
+    items: [
+      {text: 'list', description: 'List sessions'},
+      {text: 'load', description: 'Load a session'}
+    ]
+  });
+  assert.deepEqual(await modern.controller.complete('/nothing '), {word: '', items: []});
+
+  const older = setup();
+  older.controller.open();
+  await older.until((s) => s.hasSession, 'the session');
+  assert.deepEqual(older.controller.getState().status.extensions, {complete: false, models: false});
+  assert.deepEqual(await older.controller.complete('/session l'), {word: '', items: []});
+  assert.ok(!older.toMain.some((m) => m.t === 'request' && m.method === '_chatcli/complete'));
+});
+
+test('the provider card starts from what is stored and in use, and saves the model with the provider', async () => {
+  const {controller, until, machine} = setup({}, false, {FAKE_AGENT_EXTENSIONS: '1'});
+  machine.available = ['OPENAI'];
+  controller.open();
+  await until((s) => s.hasSession, 'the session');
+  controller.openProviders();
+  const state = await until((s) => s.setup.stored !== null && s.setup.models !== null, 'what is stored and the models');
+  assert.equal(state.setup.stored?.file, '/home/u/.chatcli/.env');
+  assert.deepEqual(state.setup.models, {activeProvider: 'OPENAI', activeModel: 'gpt-test', models: {OPENAI: ['gpt-test', 'gpt-other'], XAI: ['grok-test']}});
+
+  await controller.saveProvider('OPENAI', {}, true, {model: 'gpt-other', maxTokens: 4096});
+  assert.deepEqual(machine.tuned, [{model: 'gpt-other', maxTokens: 4096}]);
+  // What the card knew belongs to the agent that was replaced.
+  assert.equal(controller.getState().setup.stored, null);
+  assert.equal(controller.getState().setup.models, null);
+  await until((s) => s.status.state === 'ready' && s.hasSession && s.setup.providers?.active === 'OPENAI', 'the agent started again');
+});
+
+test('the provider and model named in the settings are what the card shows as fixed', () => {
+  const {controller} = setup({provider: 'XAI', model: 'grok-test', maxTokens: 2048});
+  assert.deepEqual(controller.pinned(), {provider: 'XAI', model: 'grok-test', maxTokens: 2048});
 });

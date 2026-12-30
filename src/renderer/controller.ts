@@ -14,15 +14,21 @@ import type {
   RpcErrorShape,
   RpcLike,
   SetupInfo,
+  StoredSettings,
   SetupOp,
   ToMain,
   ToRenderer,
+  Tuning,
   UpdateInfo,
   UpdateResult
 } from '../shared/protocol.ts';
 import {findProvider} from '../shared/providers.ts';
 import {isNewer} from '../shared/release.ts';
 
+import {parseModelCatalog} from '../shared/providers.ts';
+import type {ModelCatalog} from '../shared/providers.ts';
+import {noCompletion, parseCompletion} from './completion.ts';
+import type {Completion} from './completion.ts';
 import {addItem, applyModes, applyUpdate, emptyConversation, extractCommand} from './conversation.ts';
 import type {Conversation} from './conversation.ts';
 
@@ -83,6 +89,10 @@ export interface SetupState {
   errorDetail: string;
   /** Null until ChatCLI answered which providers it can use. */
   providers: ProviderStatus | null;
+  /** Null until the variables file was read: what is already stored for each provider. */
+  stored: StoredSettings | null;
+  /** Null until ChatCLI said which models each provider has; stays null with a ChatCLI that does not say. */
+  models: ModelCatalog | null;
   saving: boolean;
 }
 
@@ -101,6 +111,8 @@ const noSetup: SetupState = {
   error: '',
   errorDetail: '',
   providers: null,
+  stored: null,
+  models: null,
   saving: false
 };
 
@@ -320,6 +332,11 @@ export class Controller {
       this.readyCount++;
       this.patch({status});
       waiters.forEach((w) => w.resolve());
+      if (status.settingsError) {
+        this.notice(t('settings.notStored', status.settingsError), 'error');
+      } else if (status.skipped && status.skipped.length > 0) {
+        this.notice(t('settings.skipped', status.skipped.join(', ')), 'error');
+      }
       this.prepare();
       return;
     }
@@ -490,6 +507,21 @@ export class Controller {
     return this.sessionPromise;
   }
 
+  /**
+   * What may follow the line being typed, asked of ChatCLI. Empty when this
+   * ChatCLI does not complete, or has nothing to offer.
+   */
+  async complete(line: string): Promise<Completion> {
+    if (this.state.status.state !== 'ready' || this.state.status.extensions?.complete !== true || !this.sessionId) {
+      return noCompletion;
+    }
+    try {
+      return parseCompletion(await this.request('_chatcli/complete', {sessionId: this.sessionId, line}));
+    } catch {
+      return noCompletion;
+    }
+  }
+
   // ---- panel ---------------------------------------------------------------
 
   open(): void {
@@ -587,9 +619,38 @@ export class Controller {
       this.open();
     }
     void this.loadSetupInfo();
+    void this.refreshStored();
+    void this.refreshModels();
     if (refresh) {
       void this.refreshProviders();
     }
+  }
+
+  /** Reads what is stored for the providers, so that the card starts from it. */
+  async refreshStored(): Promise<void> {
+    try {
+      this.patchSetup({stored: await this.setupRequest<StoredSettings>({op: 'stored'})});
+    } catch {
+      // The card works without it: every field starts empty.
+    }
+  }
+
+  /** Asks ChatCLI which provider and model are in use and which models each provider has. */
+  async refreshModels(): Promise<void> {
+    if (this.state.status.state !== 'ready' || this.state.status.extensions?.models !== true) {
+      return;
+    }
+    try {
+      const params = this.sessionId ? {sessionId: this.sessionId} : {};
+      this.patchSetup({models: parseModelCatalog(await this.request('_chatcli/models', params))});
+    } catch {
+      // The model is then typed by hand.
+    }
+  }
+
+  /** The provider, model and token limit the terminal's settings fix, which the card shows but does not change. */
+  pinned(): {provider: string; model: string; maxTokens: number} {
+    return {provider: this.config.provider, model: this.config.model, maxTokens: this.config.maxTokens};
   }
 
   closeProviders(): void {
@@ -597,14 +658,14 @@ export class Controller {
   }
 
   /** Stores the chosen provider where ChatCLI reads it and restarts the agent on it. */
-  async saveProvider(provider: string, values: Record<string, string>, login: boolean): Promise<void> {
+  async saveProvider(provider: string, values: Record<string, string>, login: boolean, tuning?: Tuning): Promise<void> {
     if (this.state.setup.saving) {
       return;
     }
     this.patchSetup({saving: true, error: '', errorDetail: ''});
     try {
-      const {file} = await this.setupRequest<{file: string}>({op: 'save', provider, values, login});
-      this.patchSetup({saving: false, providersOpen: false, providers: null});
+      const {file} = await this.setupRequest<{file: string}>({op: 'save', provider, values, login, tuning});
+      this.patchSetup({saving: false, providersOpen: false, providers: null, stored: null, models: null});
       this.newChat();
       this.notice(t('providers.saved', findProvider(provider)?.label ?? provider, file), 'info');
     } catch (err) {

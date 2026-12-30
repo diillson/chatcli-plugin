@@ -3,8 +3,10 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 
 import {defaultConfig, resolveConfig} from '../src/shared/config.ts';
-import {allCatalogs, messageKeys, resolveLocale, setLocale, t} from '../src/shared/i18n.ts';
-import {parseShellMessage, unescapeShellText} from '../src/shared/protocol.ts';
+import {readDotenv, updateDotenv} from '../src/shared/dotenv.ts';
+import {allCatalogs, chosenLocale, messageKeys, resolveLocale, setLocale, t} from '../src/shared/i18n.ts';
+import {agentDotenv, agentExtensions, parseShellMessage, unescapeShellText} from '../src/shared/protocol.ts';
+import {findProvider, isModelName, parseModelCatalog, providerChoice, tuningValues} from '../src/shared/providers.ts';
 import {version} from '../src/version.ts';
 
 test('version matches package.json', () => {
@@ -187,4 +189,65 @@ test('release: the file for each system, its checksum, and version order', async
   assert.equal(isNewer('1.10.0', '1.9.9'), true);
   assert.equal(isNewer('1.248.0', 'dev'), false);
   assert.equal(isNewer('', '1.0.0'), false);
+});
+
+test('dotenv: a file is read the way its reader gets it, and named variables can be taken out', () => {
+  const text = "# note\nA=1\nexport B='two words'\nC=\"q\\\"uote\" # tail\nD=plain # comment\nE=\nA=again\nnot a line\n";
+  assert.deepEqual(readDotenv(text), {A: '1', B: 'two words', C: 'q"uote', D: 'plain', E: ''});
+  // What is written is read back the same.
+  for (const value of ['simple', 'two words', "it's", 'a"b$c\\d', '']) {
+    assert.equal(readDotenv(updateDotenv('', {K: value})).K, value, value);
+  }
+  assert.equal(updateDotenv('A=1\n# keep\nB=2\nC=3\n', {C: '4'}, ['A', 'C', 'MISSING']), '# keep\nB=2\nC=4\n');
+});
+
+test('providers: the model and the token limit go to the variables of their provider', () => {
+  assert.deepEqual(tuningValues({provider: 'OPENAI', model: 'gpt-x', maxTokens: 1000}, 'CLAUDEAI'), {
+    values: {LLM_PROVIDER: 'OPENAI', OPENAI_MODEL: 'gpt-x', OPENAI_MAX_TOKENS: '1000'},
+    skipped: []
+  });
+  // No provider named: the one in use.
+  assert.deepEqual(tuningValues({provider: '', model: 'claude-x', maxTokens: 0}, 'CLAUDEAI'), {values: {ANTHROPIC_MODEL: 'claude-x'}, skipped: []});
+  // Nothing to attach a model to, or a provider without that setting.
+  assert.deepEqual(tuningValues({provider: '', model: 'm', maxTokens: 5}, ''), {values: {}, skipped: ['model', 'maxTokens']});
+  assert.deepEqual(tuningValues({provider: 'STACKSPOT', model: 'm', maxTokens: 5}, ''), {values: {LLM_PROVIDER: 'STACKSPOT', STACKSPOT_MAX_TOKENS: '5'}, skipped: ['model']});
+  assert.deepEqual(tuningValues({provider: 'NEWONE', model: '', maxTokens: 0}, ''), {values: {LLM_PROVIDER: 'NEWONE'}, skipped: []});
+
+  assert.ok(isModelName('us.anthropic.claude-x-v1:0') && isModelName('org/model@2') && isModelName('llama3:8b'));
+  assert.ok(!isModelName('two words') && !isModelName('') && !isModelName('a\nb') && !isModelName('-x'));
+  // Every provider with a key field that is already stored may leave it empty.
+  const openai = findProvider('OPENAI');
+  assert.ok(openai);
+  assert.deepEqual(providerChoice(openai, {}, false, ['OPENAI_API_KEY']), {ok: true, values: {LLM_PROVIDER: 'OPENAI'}, missing: [], invalid: []});
+  assert.equal(providerChoice(openai, {}, false).ok, false);
+
+  assert.deepEqual(parseModelCatalog({active_provider: 'openai', active_model: 'gpt-x', providers: [{name: 'OPENAI', models: ['gpt-x', 7, 'bad name']}, {name: 3}, null]}), {
+    activeProvider: 'OPENAI',
+    activeModel: 'gpt-x',
+    models: {OPENAI: ['gpt-x']}
+  });
+  assert.equal(parseModelCatalog('nope'), null);
+});
+
+test('config: provider, model and token limit are kept only in the shape such values have', () => {
+  const ok = resolveConfig({provider: ' openai ', model: ' gpt-x ', maxTokens: 4096});
+  assert.deepEqual([ok.provider, ok.model, ok.maxTokens], ['OPENAI', 'gpt-x', 4096]);
+  const bad = resolveConfig({provider: 'open ai\nX=1', model: 'a b', maxTokens: -3});
+  assert.deepEqual([bad.provider, bad.model, bad.maxTokens], ['', '', 0]);
+  const typed = resolveConfig({provider: 5, model: ['x'], maxTokens: '4096'});
+  assert.deepEqual([typed.provider, typed.model, typed.maxTokens], ['', '', 0]);
+  assert.equal(resolveConfig({maxTokens: 1.5}).maxTokens, 0);
+});
+
+test('protocol: the extensions and the variables file are read from what the agent says of itself', () => {
+  assert.deepEqual(agentExtensions({agentCapabilities: {_meta: {chatcli: {complete: true, models: 'yes'}}}}), {complete: true, models: false});
+  assert.deepEqual(agentExtensions({agentCapabilities: {}}), {complete: false, models: false});
+  assert.deepEqual(agentExtensions(undefined), {complete: false, models: false});
+  assert.deepEqual(agentDotenv({agentCapabilities: {_meta: {chatcli: {dotenv: {path: '/x/.env', origin: 'home', exists: true}}}}}), {path: '/x/.env', origin: 'home', exists: true});
+  assert.equal(agentDotenv({agentCapabilities: {_meta: {chatcli: {dotenv: {path: 5}}}}}), undefined);
+  assert.equal(agentDotenv({}), undefined);
+  assert.equal(chosenLocale('auto', undefined), null);
+  assert.equal(chosenLocale('auto', 'pt'), 'pt');
+  assert.equal(chosenLocale('auto', 'xx'), null);
+  assert.equal(chosenLocale('en', 'pt'), 'en');
 });

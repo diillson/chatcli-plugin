@@ -53,9 +53,14 @@ function processEnv(): Record<string, string> {
   return env;
 }
 
-/** The user's shell environment; falls back to this process's own. */
-export function shellEnvironment(): Promise<Record<string, string>> {
-  if (cached) {
+/**
+ * The user's shell environment, as a new terminal would have it (what the
+ * shell's startup files export); falls back to this process's own. It is read
+ * once and kept; `fresh` reads it again, for what was edited in those files
+ * since.
+ */
+export function shellEnvironment(fresh = false): Promise<Record<string, string>> {
+  if (cached && !fresh) {
     return cached;
   }
   cached = new Promise((resolve) => {

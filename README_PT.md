@@ -26,8 +26,10 @@ da janela.
 - **Painel do agente.** Um painel lateral com o agente completo do ChatCLI
   (modos coder, chat e agent): respostas em streaming, chamadas de ferramenta,
   o plano, pedidos de permissão para ações sensíveis, cancelamento e todos os
-  comandos de barra que o ChatCLI expõe (`/switch`, `/model`, `/session`, …)
-  com autocompletar.
+  comandos de barra que o ChatCLI expõe (`/switch`, `/model`, `/session`, …).
+  A caixa de mensagem completa enquanto você digita: o comando, depois os
+  subcomandos, flags e valores dele, e os comandos com `@` (`@file` com os
+  caminhos, `@command`) em qualquer ponto da mensagem.
 - **Roteiro de instalação.** Em uma máquina sem o ChatCLI, o painel mostra como
   instalar e configurar, com os comandos a um clique do terminal.
 - **Código executável.** Blocos de código shell nas respostas têm *Copiar*,
@@ -105,8 +107,27 @@ O painel cuida do agente com que conversa:
   também são oferecidos, com um botão **Executar**.
 - **Provedor.** Sem provedor de modelo configurado, o painel pede um dos
   quinze que o ChatCLI suporta: entrada pela conta (Anthropic, OpenAI, GitHub
-  Copilot) ou chave de API, guardada em `~/.chatcli/.env` com acesso só para
-  você. O botão ⚙ e **ChatCLI → Provedor de Modelo…** trocam depois.
+  Copilot) ou chave de API, guardada no `.env` do próprio ChatCLI com acesso
+  só para você. O botão ⚙ e **ChatCLI → Provedor de Modelo…** trocam depois.
+- **Modelo e limites.** O mesmo cartão define o modelo do provedor (com a
+  lista que o ChatCLI conhece para ele) e o máximo de tokens por resposta. Ele
+  abre com o que já está guardado: o provedor e o modelo em uso, e uma chave
+  que já existe é mantida quando o campo fica vazio.
+- **Um lugar só para tudo.** O que o cartão salva vai para o arquivo `.env`
+  que o ChatCLI lê, o mesmo que o `chatcli` usa no terminal, alterando só as
+  linhas que ele define e deixando todas as outras como estão. O arquivo é
+  encontrado do jeito que o ChatCLI encontra: o que `CHATCLI_DOTENV` aponta,
+  senão o `.env` do diretório do ChatCLI (`~/.chatcli`, ou o que
+  `CHATCLI_STATE_DIR` aponta), senão `~/.env`. Chaves de API nunca são
+  escritas no arquivo de configuração do terminal.
+- **Variáveis exportadas pelo seu shell.** O agente inicia com o que os
+  arquivos de inicialização do shell exportam (`.zshrc`, `.zprofile`,
+  `.bashrc`, …), então uma chave ou um modelo exportado ali funciona sem nada
+  guardado: o cartão mostra a chave como presente e não a pede. Para o ChatCLI
+  uma variável exportada prevalece sobre o arquivo `.env`, e o cartão avisa
+  quando o que você está salvando seria sobreposto. Uma conversa nova (＋) lê
+  esses arquivos de novo. Uma variável exportada à mão em uma aba do terminal
+  pertence só àquela aba: o `chatcli` executado ali a enxerga, o painel não.
 - **Atualizações.** Quando sai um ChatCLI mais novo, o painel roda o
   atualizador do próprio ChatCLI (`chatcli update`), pelo mesmo canal da
   instalação. Uma conversa em andamento mantém o agente. `"autoUpdate": false`
@@ -130,7 +151,8 @@ Os comandos são `chatcli:toggle-panel`, `chatcli:ask-command`,
 `chatcli:copy-last-output` e `chatcli:new-chat`.
 
 No painel: Enter envia, Shift+Enter quebra a linha, Esc para um pedido em
-andamento ou fecha o painel, `/` lista os comandos.
+andamento ou fecha o painel, `/` lista os comandos. Com sugestões na tela, Tab
+completa a que está destacada e as setas percorrem a lista.
 
 ## Configuração
 
@@ -147,7 +169,17 @@ Em `config.chatcli` no `chatty.json` ou no `hyper.json`. Todas as chaves são op
 | `blockActions` | `true` | Desenha a barra e a etiqueta nos comandos concluídos |
 | `maxContextLines` | `300` | Máximo de linhas da saída de um comando enviadas ao agente (o final é mantido) |
 | `autoUpdate` | `true` | Atualiza o ChatCLI com o atualizador dele quando sai uma release mais nova; `false` só avisa |
+| `provider` | `""` | Provedor de modelo com que o ChatCLI responde (`OPENAI`, `CLAUDEAI`, `GOOGLEAI`, …); vazio deixa a escolha para o cartão do painel |
+| `model` | `""` | Modelo desse provedor; vazio deixa a escolha para o cartão |
+| `maxTokens` | `0` | Máximo de tokens por resposta; `0` deixa a escolha para o cartão |
 | `locale` | `"auto"` | Idioma do painel e do menu dele: `en`, `pt`, ou `auto` para seguir o idioma do terminal (menu **Idioma** do Chatty) e, sem ele, o do sistema |
+
+`provider`, `model` e `maxTokens` são escritos no `.env` do ChatCLI toda vez
+que o agente inicia, para que o arquivo de configuração do terminal, o painel e
+o `chatcli` no terminal concordem; o cartão passa a mostrá-los como fixos.
+Deixe-os de fora para escolher no cartão. Um idioma escolhido para o painel
+(`locale`, ou o menu **Idioma** do Chatty) também é o do agente, a menos que
+`CHATCLI_LANG` esteja definido para o ChatCLI.
 
 ## Como funciona
 

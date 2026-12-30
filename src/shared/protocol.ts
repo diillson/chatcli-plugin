@@ -40,6 +40,45 @@ export interface AgentStatus {
   agentName?: string;
   agentVersion?: string;
   cwd?: string;
+  /** The variables file this ChatCLI loaded, when it says. */
+  dotenv?: ActiveDotenv;
+  /** Settings of the terminal that the provider in use has no place for (`model`, `maxTokens`). */
+  skipped?: string[];
+  /** Why the terminal's settings could not be stored for ChatCLI, when they could not. */
+  settingsError?: string;
+  /** What this ChatCLI answers beyond the protocol; absent on one that predates them. */
+  extensions?: AgentExtensions;
+}
+
+/** Extension methods a ChatCLI says it has (`agentCapabilities._meta.chatcli`). */
+export interface AgentExtensions {
+  /** `_chatcli/complete`: what may follow the line being typed. */
+  complete: boolean;
+  /** `_chatcli/models`: the providers in use and the models of each. */
+  models: boolean;
+}
+
+/** The variables file a running ChatCLI loaded (`agentCapabilities._meta.chatcli.dotenv`). */
+export interface ActiveDotenv {
+  path: string;
+  /** How it was found: `CHATCLI_DOTENV`, `workdir` (the folder it was started in), `chatcli-dir`, `home`, `none`. */
+  origin: string;
+  exists: boolean;
+}
+
+/** Reads the variables file out of an `initialize` result; undefined when ChatCLI does not say. */
+export function agentDotenv(result: unknown): ActiveDotenv | undefined {
+  const raw = (result as {agentCapabilities?: {_meta?: {chatcli?: {dotenv?: Record<string, unknown>}}}} | undefined)?.agentCapabilities?._meta?.chatcli?.dotenv;
+  if (typeof raw !== 'object' || raw === null || typeof raw.path !== 'string' || typeof raw.origin !== 'string') {
+    return undefined;
+  }
+  return {path: raw.path, origin: raw.origin, exists: raw.exists === true};
+}
+
+/** Reads the extensions out of an `initialize` result. */
+export function agentExtensions(result: unknown): AgentExtensions {
+  const meta = (result as {agentCapabilities?: {_meta?: {chatcli?: Record<string, unknown>}}} | undefined)?.agentCapabilities?._meta?.chatcli;
+  return {complete: meta?.complete === true, models: meta?.models === true};
 }
 
 export interface RpcErrorShape {
@@ -54,7 +93,8 @@ export type SetupOp =
   | {op: 'info'}
   | {op: 'install'}
   | {op: 'providers'}
-  | {op: 'save'; provider: string; values: Record<string, string>; login: boolean}
+  | {op: 'save'; provider: string; values: Record<string, string>; login: boolean; tuning?: Tuning}
+  | {op: 'stored'}
   | {op: 'check-update'; current: string; force?: boolean}
   | {op: 'update'};
 
@@ -65,6 +105,36 @@ export interface SetupInfo {
   dotenvPath: string;
   /** How to call ChatCLI from the terminal: its name, or its path when it is not on the PATH. */
   command: string;
+}
+
+/** The model and the token limit chosen with a provider. */
+export interface Tuning {
+  /** '' goes back to the provider's default model; absent leaves the model as it is. */
+  model?: string;
+  /** 0 goes back to the model's default limit; absent leaves the limit as it is. */
+  maxTokens?: number;
+}
+
+/**
+ * What the file ChatCLI reads its variables from holds, as far as the panel
+ * may know: a secret is reported as present, never by its value.
+ */
+export interface StoredSettings {
+  file: string;
+  /** LLM_PROVIDER, '' when the file does not choose. */
+  provider: string;
+  /** Names of the variables that have a value. */
+  set: string[];
+  /** Values of the variables that are not secrets. */
+  values: Record<string, string>;
+  /** Names of the variables the shell exports (its startup files, or the plugin's `env` setting). */
+  exported: string[];
+  /** Exported values of the variables that are not secrets. */
+  exportedValues: Record<string, string>;
+  /** Variables both define, with different values: the exported one wins over the file. */
+  shadowed: string[];
+  /** The .env of the folder the agent was started in, when that is the file it loaded in place of this one. */
+  projectFile?: string;
 }
 
 export interface ProviderStatus {

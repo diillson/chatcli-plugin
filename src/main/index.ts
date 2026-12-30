@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {resolveConfig} from '../shared/config.ts';
 import type {PluginConfig} from '../shared/config.ts';
 import type {ElectronMain} from '../shared/electron.ts';
-import {resolveLocale, setLocale, t} from '../shared/i18n.ts';
+import {chosenLocale, resolveLocale, setLocale, t} from '../shared/i18n.ts';
 import {CH_COMMAND, CH_TO_MAIN, CH_TO_RENDERER, COMMANDS, IPC_SESSION_INFO, rpcOff} from '../shared/protocol.ts';
 import type {RpcListener, RpcLike, SessionInfo, ToMain, ToRenderer} from '../shared/protocol.ts';
 import {version} from '../version.ts';
@@ -101,7 +101,7 @@ export function onWindow(win: HyperWindow): void {
       win.rpc.emit(CH_TO_RENDERER, message);
     }
   };
-  const bridge = new AgentBridge({send, getConfig: config, version});
+  const bridge = new AgentBridge({send, getConfig: config, version, language: () => chosenLocale(config().locale, terminalLanguage())});
   const listener = ((message: ToMain) => bridge.handle(message)) as RpcListener;
   win.rpc.on(CH_TO_MAIN, listener);
   bridges.set(win, {bridge, listener});

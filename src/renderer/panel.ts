@@ -10,7 +10,10 @@ import {PROVIDERS, findProvider} from '../shared/providers.ts';
 import {controller, setupErrorText, statusText} from './controller.ts';
 import {setupGuide} from './setup.ts';
 import type {PermissionPrompt, State} from './controller.ts';
-import type {CommandInfo, Item, ModeInfo} from './conversation.ts';
+import {applySuggestion, hintSuggestions, isTyped, narrow, noCompletion, rootSuggestions, wantsCompletion} from './completion.ts';
+import type {Tuning} from '../shared/protocol.ts';
+import type {Completion} from './completion.ts';
+import type {Item} from './conversation.ts';
 import {Markdown} from './markdown-view.ts';
 import type {MarkdownActions} from './markdown-view.ts';
 import {R, h} from './react.ts';
@@ -116,38 +119,24 @@ function PermissionCard(props: {prompt: PermissionPrompt}) {
   );
 }
 
-interface Suggestion {
-  name: string;
-  description: string;
-}
-
-function suggestions(text: string, commands: CommandInfo[], modes: ModeInfo[]): Suggestion[] {
-  if (!/^\/[^\s]*$/.test(text)) {
-    return [];
-  }
-  const typed = text.slice(1).toLowerCase();
-  const all: Suggestion[] = [
-    ...modes.map((m) => ({name: m.id, description: m.description})),
-    ...commands.map((c) => ({name: c.name, description: c.description}))
-  ];
-  const seen = new Set<string>();
-  return all
-    .filter((s) => {
-      if (seen.has(s.name) || !s.name.toLowerCase().startsWith(typed)) {
-        return false;
-      }
-      seen.add(s.name);
-      return true;
-    })
-    .slice(0, 40);
+/** Suggestions answered by ChatCLI for a line; `line` says which one. */
+interface Answered {
+  line: string;
+  completion: Completion;
 }
 
 function Composer(props: {state: State}) {
   const {state} = props;
   const react = R();
   const [text, setText] = react.useState('');
+  /** Where the caret is: what is completed is the text before it. */
+  const [caret, setCaret] = react.useState(0);
   const [selected, setSelected] = react.useState(0);
+  /** The arrows were used on the list, so Enter is about the list. */
+  const [navigated, setNavigated] = react.useState(false);
+  const [answered, setAnswered] = react.useState<Answered | null>(null);
   const ref = react.useRef<HTMLTextAreaElement | null>(null);
+  const placeCaret = react.useRef<number | null>(null);
 
   react.useEffect(() => {
     if (state.focusToken > 0) {
@@ -160,11 +149,47 @@ function Composer(props: {state: State}) {
     if (el) {
       el.style.height = 'auto';
       el.style.height = `${Math.min(160, el.scrollHeight)}px`;
+      if (placeCaret.current !== null) {
+        el.setSelectionRange(placeCaret.current, placeCaret.current);
+        placeCaret.current = null;
+      }
     }
   }, [text]);
 
-  const list = suggestions(text, state.conversation.commands, state.conversation.modes);
+  const head = text.slice(0, caret);
+  const remote = state.status.state === 'ready' && state.status.extensions?.complete === true && state.hasSession;
+
+  // ChatCLI completes the whole line; it is asked once typing pauses.
+  react.useEffect(() => {
+    if (!remote || !wantsCompletion(head)) {
+      return;
+    }
+    let current = true;
+    const timer = setTimeout(() => {
+      void controller.complete(head).then((completion) => {
+        if (current) {
+          setAnswered({line: head, completion});
+        }
+      });
+    }, 80);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [head, remote]);
+
+  const {commands, modes} = state.conversation;
+  let completion: Completion = noCompletion;
+  if (remote && answered && wantsCompletion(head) && (answered.line === head || narrow(answered.line, answered.completion, head).items.length > 0)) {
+    completion = answered.line === head ? answered.completion : narrow(answered.line, answered.completion, head);
+  } else {
+    // At once, from what the session already said; all there is with a ChatCLI that does not complete.
+    const root = rootSuggestions(head, commands, modes);
+    completion = root.items.length > 0 || remote ? root : hintSuggestions(head, commands);
+  }
+  const list = completion.items;
   const active = Math.min(selected, Math.max(0, list.length - 1));
+  const rootLine = /^\/[^\s]*$/.test(head);
 
   const submit = () => {
     // A lone slash is a command still being typed, never a message.
@@ -173,10 +198,20 @@ function Composer(props: {state: State}) {
     }
     void controller.send(text);
     setText('');
+    setCaret(0);
+    setAnswered(null);
   };
-  const complete = (name: string) => {
-    setText(`/${name} `);
+  const complete = (index: number) => {
+    const item = list[index];
+    if (!item) {
+      return;
+    }
+    const next = applySuggestion(head, completion.word, item.text);
+    placeCaret.current = next.length;
+    setText(next + text.slice(caret));
+    setCaret(next.length);
     setSelected(0);
+    setNavigated(false);
     ref.current?.focus();
   };
 
@@ -188,11 +223,16 @@ function Composer(props: {state: State}) {
         event.preventDefault();
         const step = event.key === 'ArrowDown' ? 1 : -1;
         setSelected((active + step + list.length) % list.length);
+        setNavigated(true);
         return;
       }
-      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && `/${list[active].name}` !== text.trim())) {
+      // Tab always completes. Enter completes a command name, as it always
+      // did, and anything chosen with the arrows; otherwise it sends, so that
+      // a list of what could follow never stands between Enter and a message.
+      const enterCompletes = navigated || (rootLine && !isTyped(completion, active));
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && enterCompletes)) {
         event.preventDefault();
-        complete(list[active].name);
+        complete(active);
         return;
       }
     }
@@ -211,6 +251,15 @@ function Composer(props: {state: State}) {
     }
   };
 
+  const follow = (target: HTMLTextAreaElement) => {
+    const position = target.selectionStart ?? target.value.length;
+    if (position !== caret) {
+      setCaret(position);
+      setSelected(0);
+      setNavigated(false);
+    }
+  };
+
   return h(
     'div',
     {className: 'chatcli-composer'},
@@ -222,14 +271,14 @@ function Composer(props: {state: State}) {
             h(
               'div',
               {
-                key: s.name,
+                key: s.text,
                 className: `chatcli-suggest-item ${i === active ? 'chatcli-active' : ''}`,
                 onMouseDown: (event: MouseEvent) => {
                   event.preventDefault();
-                  complete(s.name);
+                  complete(i);
                 }
               },
-              h('b', null, `/${s.name}`),
+              h('b', null, s.text),
               h('span', null, s.description)
             )
           )
@@ -260,8 +309,11 @@ function Composer(props: {state: State}) {
         spellCheck: false,
         onChange: (event: {target: HTMLTextAreaElement}) => {
           setText(event.target.value);
+          setCaret(event.target.selectionStart ?? event.target.value.length);
           setSelected(0);
+          setNavigated(false);
         },
+        onSelect: (event: {target: HTMLTextAreaElement}) => follow(event.target),
         onKeyDown,
         onKeyUp: (event: KeyboardEvent) => event.stopPropagation(),
         onKeyPress: (event: KeyboardEvent) => event.stopPropagation()
@@ -348,42 +400,95 @@ const ownKeys = {
 function ProviderCard(props: {setup: State['setup']; actions: MarkdownActions}) {
   const react = R();
   const {setup} = props;
+  const {stored, models} = setup;
+  const pinned = controller.pinned();
   const available = setup.providers?.available ?? [];
-  const [id, setId] = react.useState(() => (findProvider(setup.providers?.active ?? '') ?? PROVIDERS[0]).id);
-  const [byLogin, setByLogin] = react.useState(true);
+  /** Null until a provider is picked by hand: until then the card follows what is stored and in use. */
+  const [picked, setPicked] = react.useState<string | null>(null);
+  const [loginPicked, setLoginPicked] = react.useState<boolean | null>(null);
   const [values, setValues] = react.useState<Record<string, string>>({});
+  const [model, setModel] = react.useState<string | null>(null);
+  const [maxTokens, setMaxTokens] = react.useState<string | null>(null);
   const ref = react.useRef<HTMLDivElement | null>(null);
   react.useEffect(() => {
     ref.current?.scrollIntoView({block: 'start'});
   }, []);
+  const following = [pinned.provider, stored?.provider ?? '', models?.activeProvider ?? '', setup.providers?.active ?? ''];
+  const id = picked ?? following.find((candidate) => findProvider(candidate) !== undefined) ?? PROVIDERS[0].id;
   const spec = findProvider(id) ?? PROVIDERS[0];
+  const has = (env: string) => stored?.set.includes(env) === true;
+  const exported = (env: string | undefined) => env !== undefined && stored?.exported.includes(env) === true;
+  // An account sign-in is the suggestion until a key is stored for the provider.
+  const byLogin = loginPicked ?? !spec.fields.some((field) => field.secret && (has(field.env) || exported(field.env)));
   const login = spec.login !== undefined && byLogin;
   const command = setup.info?.command ?? 'chatcli';
+
+  const modelValue = pinned.model !== '' ? pinned.model : (model ?? (spec.modelEnv ? (stored?.values[spec.modelEnv] ?? '') : ''));
+  const maxValue = pinned.maxTokens > 0 ? String(pinned.maxTokens) : (maxTokens ?? (spec.maxTokensEnv ? (stored?.values[spec.maxTokensEnv] ?? '') : ''));
+  const known = models?.models[spec.id] ?? [];
+  const inUse = models && models.activeProvider === spec.id ? models.activeModel : '';
+  // For ChatCLI what the shell exports wins over the file. That is said where
+  // it changes the outcome: the shell names another provider, exports the
+  // model or the limit this card would set, or a value the file contradicts.
+  const outside = stored?.exportedValues ?? {};
+  const shadowed = [
+    ...(outside.LLM_PROVIDER !== undefined && outside.LLM_PROVIDER.toUpperCase() !== spec.id && pinned.provider === '' ? ['LLM_PROVIDER'] : []),
+    ...[spec.modelEnv, spec.maxTokensEnv].filter((name): name is string => exported(name)).filter((name) => (name === spec.modelEnv ? pinned.model === '' : pinned.maxTokens === 0)),
+    ...spec.fields.map((field) => field.env).filter((name) => stored?.shadowed.includes(name) === true)
+  ];
+
+  const save = () => {
+    // What was neither read from the file nor typed is left as it is there.
+    const tuning: Tuning = {};
+    if (spec.modelEnv && (stored !== null || model !== null || pinned.model !== '')) {
+      tuning.model = modelValue.trim();
+    }
+    if (spec.maxTokensEnv && (stored !== null || maxTokens !== null || pinned.maxTokens > 0)) {
+      const typed = maxValue.trim();
+      tuning.maxTokens = typed === '' ? 0 : /^\d{1,8}$/.test(typed) ? Number(typed) : -1;
+    }
+    const sent: Record<string, string> = {};
+    for (const field of spec.fields) {
+      sent[field.env] = values[field.env] ?? (field.secret ? '' : (stored?.values[field.env] ?? ''));
+    }
+    void controller.saveProvider(spec.id, sent, login, tuning);
+  };
+
+  const pinnedNote = (key: string) => h(Markdown as never, {text: t('providers.pinned', `config.chatcli.${key}`), actions: props.actions});
+
   return h(
     'div',
     {className: 'chatcli-item chatcli-setup', ref},
     h('h3', null, h('span', {className: 'chatcli-mark'}), t('providers.title')),
     h('p', null, t('providers.intro')),
+    models && models.activeProvider !== ''
+      ? h('p', {className: 'chatcli-hint'}, t('providers.inUse', findProvider(models.activeProvider)?.label ?? models.activeProvider, models.activeModel))
+      : null,
     h(
       'select',
       {
         className: 'chatcli-field',
         value: id,
+        disabled: pinned.provider !== '',
         ...ownKeys,
         onChange: (event: {target: HTMLSelectElement}) => {
-          setId(event.target.value);
+          setPicked(event.target.value);
+          setLoginPicked(null);
           setValues({});
+          setModel(null);
+          setMaxTokens(null);
         }
       },
       ...PROVIDERS.map((p) => h('option', {key: p.id, value: p.id}, available.includes(p.id) ? `${p.label} · ${t('providers.ready')}` : p.label))
     ),
+    pinned.provider !== '' ? pinnedNote('provider') : null,
     spec.note ? h(Markdown as never, {text: t(`providers.note.${spec.note}`), actions: props.actions}) : null,
     spec.login
       ? h(
           'div',
           {className: 'chatcli-choice'},
-          h('label', null, h('input', {type: 'radio', checked: byLogin, onChange: () => setByLogin(true)}), t('providers.useLogin')),
-          h('label', null, h('input', {type: 'radio', checked: !byLogin, onChange: () => setByLogin(false)}), t('providers.useKey'))
+          h('label', null, h('input', {type: 'radio', checked: byLogin, onChange: () => setLoginPicked(true)}), t('providers.useLogin')),
+          h('label', null, h('input', {type: 'radio', checked: !byLogin, onChange: () => setLoginPicked(false)}), t('providers.useKey'))
         )
       : null,
     login
@@ -399,30 +504,65 @@ function ProviderCard(props: {setup: State['setup']; actions: MarkdownActions}) 
               type: field.secret ? 'password' : 'text',
               autoComplete: 'off',
               spellCheck: false,
-              placeholder: field.placeholder ?? '',
-              value: values[field.env] ?? '',
+              // A stored secret never comes back to the panel: the field says it is there.
+              placeholder: field.secret && has(field.env) ? t('providers.keep') : field.secret && exported(field.env) ? t('providers.exported') : (field.placeholder ?? ''),
+              value: values[field.env] ?? (field.secret ? '' : (stored?.values[field.env] ?? '')),
               ...ownKeys,
               onChange: (event: {target: HTMLInputElement}) => setValues({...values, [field.env]: event.target.value})
             })
           )
         ),
+    spec.modelEnv
+      ? h(
+          'label',
+          {key: `${spec.id}:model`, className: 'chatcli-form-row'},
+          t('providers.model'),
+          h('span', {className: 'chatcli-hint'}, ` ${t('providers.modelHint')}`),
+          h('input', {
+            className: 'chatcli-field',
+            type: 'text',
+            list: 'chatcli-models',
+            autoComplete: 'off',
+            spellCheck: false,
+            disabled: pinned.model !== '',
+            placeholder: (spec.modelEnv ? outside[spec.modelEnv] : undefined) ?? inUse,
+            value: modelValue,
+            ...ownKeys,
+            onChange: (event: {target: HTMLInputElement}) => setModel(event.target.value)
+          }),
+          h('datalist', {id: 'chatcli-models'}, ...known.map((name) => h('option', {key: name, value: name}))),
+          pinned.model !== '' ? pinnedNote('model') : null
+        )
+      : null,
+    spec.maxTokensEnv
+      ? h(
+          'label',
+          {key: `${spec.id}:max-tokens`, className: 'chatcli-form-row'},
+          t('providers.maxTokens'),
+          h('span', {className: 'chatcli-hint'}, ` ${t('providers.maxTokensHint')}`),
+          h('input', {
+            className: 'chatcli-field',
+            type: 'text',
+            inputMode: 'numeric',
+            autoComplete: 'off',
+            disabled: pinned.maxTokens > 0,
+            value: maxValue,
+            ...ownKeys,
+            onChange: (event: {target: HTMLInputElement}) => setMaxTokens(event.target.value)
+          }),
+          pinned.maxTokens > 0 ? pinnedNote('maxTokens') : null
+        )
+      : null,
+    stored?.projectFile ? h('p', {className: 'chatcli-notice chatcli-error'}, t('providers.project', stored.projectFile)) : null,
+    shadowed.length > 0 ? h('p', {className: 'chatcli-notice chatcli-error'}, t('providers.shadowed', shadowed.join(', '))) : null,
     setup.error !== '' ? h('p', {className: 'chatcli-notice chatcli-error'}, setupErrorText(setup.error, setup.errorDetail)) : null,
     h(
       'div',
       {className: 'chatcli-actions'},
-      h(
-        'button',
-        {
-          type: 'button',
-          className: 'chatcli-btn chatcli-primary',
-          disabled: setup.saving,
-          onClick: () => void controller.saveProvider(spec.id, values, login)
-        },
-        setup.saving ? t('providers.saving') : t('providers.save')
-      ),
+      h('button', {type: 'button', className: 'chatcli-btn chatcli-primary', disabled: setup.saving, onClick: save}, setup.saving ? t('providers.saving') : t('providers.save')),
       h('button', {type: 'button', className: 'chatcli-btn chatcli-cancel', onClick: () => controller.closeProviders()}, t('providers.cancel'))
     ),
-    setup.info ? h('p', {className: 'chatcli-hint'}, t('providers.stored', setup.info.dotenvPath)) : null
+    h('p', {className: 'chatcli-hint'}, t('providers.stored', stored?.file ?? setup.info?.dotenvPath ?? ''))
   );
 }
 

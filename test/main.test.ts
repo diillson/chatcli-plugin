@@ -620,7 +620,8 @@ test('bridge: the settings reach the variables file before the agent starts, and
       }
     });
     bridges.push(bridge);
-    bridge.handle({t: 'start', cwd: home});
+    // Not in the directory that is removed at the end: on Windows a process holds its own.
+    bridge.handle({t: 'start', cwd: process.cwd()});
     const deadline = Date.now() + 10000;
     while (!sent.some(isStatus('ready')) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 10));
@@ -649,6 +650,9 @@ test('bridge: the settings reach the variables file before the agent starts, and
       shadowed: ['LLM_PROVIDER', 'XAI_MODEL']
     });
   } finally {
-    rmSync(home, {recursive: true, force: true});
+    for (const bridge of bridges.splice(0)) {
+      bridge.stop(true);
+    }
+    rmSync(home, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
   }
 });

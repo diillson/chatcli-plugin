@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/diillson/chatcli-plugin/compare/v0.4.0...v0.5.0) (2026-12-30)
+
+
+### Features
+
+* **panel:** complete whole lines and set the model from the provider card ([#11](https://github.com/diillson/chatcli-plugin/issues/11)) ([ab6855f](https://github.com/diillson/chatcli-plugin/commit/ab6855fc10e0ea92d47c178b27fee98c3a164aaa))
+
+
+### Bug Fixes
+
+* **panel:** send [@command](https://github.com/command) first so that ChatCLI runs it ([#13](https://github.com/diillson/chatcli-plugin/issues/13)) ([9cbd2d5](https://github.com/diillson/chatcli-plugin/commit/9cbd2d5990ed3f277048ca7a649882f3fe786669))
+
 ## [0.4.0](https://github.com/diillson/chatcli-plugin/compare/v0.3.2...v0.4.0) (2026-12-28)
 
 
